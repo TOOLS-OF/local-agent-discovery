@@ -1,9 +1,17 @@
 # Session archive and restore: design round
 
-Status: **draft for review, version 0.1 (2026-12-28).** This is a design, not an
+Status: **draft for review, version 0.2 (2026-12-28).** This is a design, not an
 implementation. Nothing in this document adds code, changes a discovery command, or
 authorizes any agent to copy, move or restore a session on any machine. Building starts
 only after reviewers settle the open questions at the end.
+
+Changes in 0.2, from the first review: restore is blocked until delivery refuses to replace
+an existing session (it does not today); create-only writes use an exclusive create and a lock
+instead of check-then-rename; the two kinds of file that are replaced are named; a denied
+credentials file is skipped and reported instead of stopping the run; archives are treated as
+secret material, with a procedure for removing a leaked secret; Copilot's whole-file `.json`
+chats are captured safely; store identity uses a random machine id; the wipe goal is reworded
+from "impossible" to "recoverable"; the snapshot before risky writes has an owner.
 
 ## 1. Why
 
@@ -73,8 +81,10 @@ Goals:
 4. Restore that never overwrites, defaults to a read-only view, and records what it did.
 5. Every choice that differs between machines or offices is a configuration point, not a
    hard-coded rule.
-6. Safety rules that make the 2026 config-folder wipe impossible for any tool built to this
-   standard.
+6. A wipe like the 2026 config-folder loss becomes recoverable: chats, skills and agents can be
+   restored from a verified copy. The archive cannot stop a script that ignores this standard,
+   and an archive on the same disk and user profile shares that disk's fate, so every run warns
+   until a verified replica exists on another disk.
 
 Non-goals for version 1: cloud-hosted sessions; deleting or pruning anything (live or
 archived); uploading archives off the machine; editing a live tape; changing a harness's
@@ -95,9 +105,15 @@ The archive root is resolved in this order, and the resolved path is printed bef
 
 The archive root must never be inside a harness home (`~/.claude`, `~/.codex`, a
 `CLAUDE_CONFIG_DIR`, a VS Code profile) or equal to the user home itself. Harness homes are
-exactly what gets cleaned up, reinstalled or wiped. A machine may list **replica roots**
-(another volume, a NAS share) that receive the same blobs; replicas are optional and each
-one is verified separately.
+exactly what gets cleaned up, reinstalled or wiped. The root is also refused inside a git
+working tree and inside a folder a sync client manages (OneDrive, Dropbox, iCloud Drive,
+Google Drive and similar), because either would carry chat contents somewhere else without a
+decision.
+
+A machine may list **replica roots** (another volume, a NAS share) that receive the same
+blobs. Replicas are opt-in: adding one prints a warning that every chat, and every secret
+pasted into one, will then also live on that disk. Each replica is verified separately (see
+rule 5).
 
 ### 5.2 Layout
 
@@ -128,27 +144,34 @@ append-only tapes is an open question (section 10), not a requirement.
 ### 5.3 What is captured per harness
 
 Each harness has an **adapter** that names its live closet and classifies files. Classes
-are configuration points: `transcript` and `index` are on by default, `sidecar` on by
-default, `config` off by default.
+are configuration points: `transcript`, `index` and `sidecar` are on by default. `config` is
+split: skills, agents, commands and instruction files (`CLAUDE.md`, `AGENTS.md`) are on by
+default, because they are hard to recreate; settings files are off by default, because
+`settings.json` and `config.toml` can hold keys.
 
 | Harness | transcript | index | sidecar | config (opt-in) | never captured |
 |---|---|---|---|---|---|
-| Claude Code | `projects/**/<id>.jsonl` | `history.jsonl` | `projects/**/<id>/` (subagent tapes, tool results), todos, plans | `settings.json`, skills, agents, commands, `CLAUDE.md` | credentials files, OAuth tokens, `.claude.json` account fields |
-| Codex | `sessions/**/rollout-*.jsonl`, `archived_sessions/**` | `state_5.sqlite` taken through SQLite's backup API, never a raw file copy | session sidecars the adapter verifies | `config.toml`, `AGENTS.md` | `auth.json`, tokens |
-| VS Code Copilot Chat | `workspaceStorage/*/chatSessions/*.jsonl` | the matching `workspace.json` | none yet | none | anything else in the profile |
+| Claude Code | `projects/**/<id>.jsonl` | `history.jsonl` | `projects/**/<id>/` (subagent tapes, tool results), todos, plans | on: skills, agents, commands, `CLAUDE.md`; off: `settings.json` | credentials files, OAuth tokens, `.claude.json` account fields |
+| Codex | `sessions/**/rollout-*.jsonl`, `archived_sessions/**` | `state_5.sqlite` taken through SQLite's backup API, never a raw file copy | session sidecars the adapter verifies | on: `AGENTS.md`; off: `config.toml` | `auth.json`, tokens |
+| VS Code Copilot Chat | `workspaceStorage/*/chatSessions/*.jsonl` and `*.json` | the matching `workspace.json` | none yet | none | anything else in the profile |
 
 Compressed tapes (`.jsonl.zst`, `.jsonl.gz`) are captured as they are and flagged; all
 filename variants of one session are kept (per the offline audit). The config class exists
-because the wipe lost skills and settings too; it is opt-in so that archiving chats never
-silently widens into archiving a whole profile. Credentials are excluded by a deny list in
-the adapter, and a capture that matches the deny list fails loudly instead of skipping.
+because the wipe lost skills and settings too; its defaults stop short of settings files so
+that archiving chats never silently widens into archiving keys.
+
+Credentials are excluded by a deny list in the adapter. A file that matches the deny list is
+never opened. The snapshot records it as left out, finishes everything else, and the run ends
+with a non-zero exit code and a message naming the left-out paths. One stray credentials file
+must never stop the chats from being saved.
 
 ### 5.4 Machine configuration
 
 Each machine has one archive configuration file, outside every harness home, beside the
 archive root (for example `<archive-root>/../session-archive.config.json`, or a path given by
-`SESSION_ARCHIVE_CONFIG`). It records: machine label (chosen by the operator, not the
-hostname), archive root, replica roots, which stores to capture (default harness homes plus
+`SESSION_ARCHIVE_CONFIG`). It records: a **machine id** (a random UUID created once, the first time the archiver runs
+on that machine, and never derived from the hostname), a machine label (chosen by the
+operator, used only for display), archive root, replica roots, which stores to capture (default harness homes plus
 any extra `CLAUDE_CONFIG_DIR` roots), classes per harness, snapshot cadence, and the
 retention warning margin. Office-specific values (which machine, which roots, who may run it)
 live in that office's private configuration, never in this public repository.
@@ -164,34 +187,72 @@ These rules are part of the standard. A tool that breaks one is not conforming.
    following symlinks and junctions, and refuses to run if the path is empty, relative,
    equal to or above the user home, equal to or inside any harness home, or if any
    variable used to build it is unset or empty.
-3. **Create-only writes.** Blobs and snapshots are written to a temporary name in the
-   same folder, hashed, then renamed into place only if the final name does not exist. No
-   operation in this standard replaces or deletes a file.
+3. **Create-only writes.** A blob or snapshot is written to a temporary file under
+   `<archive-root>/tmp/`, hashed, then placed under its final name with an operation that
+   fails if the name already exists: a hard link from the temporary file to the final name,
+   or an exclusive copy (`COPYFILE_EXCL`, `O_EXCL`). A plain rename is not used, because it
+   silently replaces an existing file on every common platform, and checking first leaves a
+   window for another run. One lock file per archive root (created exclusively, holding the
+   run id and process id) keeps two runs from writing at once; a stale lock is reported, not
+   broken automatically.
+
+   Exactly two kinds of file are replaced or removed, and no others: the run's own temporary
+   files under `tmp/`, removed after their content is placed or abandoned; and the derived
+   index under `index/`, which a rebuild writes to a temporary file and then swaps in. Every
+   other file in the archive, once written, is never replaced or deleted by a tool.
 4. **Dry run by default.** Every command that would write prints its plan first: source
    stores, file count, total bytes, destination root, and new blobs. It writes only with an
    explicit `--apply`.
 5. **Verify after write.** Each new blob is read back and its hash compared. A snapshot is
    complete only when every entry verifies; partial snapshots are kept and marked, not hidden.
+   A replica on a network share is read back once at the end of the run and re-verified on a
+   schedule, and archive discovery shows the date of each replica's last verification,
+   because a read right after a write can come from a cache.
 6. **Journal everything.** Each run appends what it planned, what it wrote, what it verified
    and what failed.
 7. **No delete verb.** Version 1 has no command that removes anything. Pruning old archives,
    if ever needed, is a separate tool with its own review.
-8. **Live tapes are safe to copy.** Session files are append-only while a session runs, so a
-   copy taken mid-write is a valid prefix; the snapshot records the file's size and mtime and
-   whether a writer may have been active. SQLite indexes go through the backup API.
-9. **Protect before risky work.** Any tool that is about to write inside a harness home
-   (installing skills, changing settings, moving a birth folder) takes a snapshot first and
-   records its id in its own journal. This is the rule that would have saved the wiped folder.
+8. **Copy live files by their write pattern.** Append-only `.jsonl` tapes can be copied while
+   a session runs: the copy is a valid prefix up to its last complete line, and the snapshot
+   records the byte offset where that line ends, the size and mtime, and whether a writer may
+   have been active. Files a harness rewrites whole (Copilot's `.json` chats, other JSON
+   state) are copied, then the source's size and mtime are checked again; if either changed,
+   the copy is discarded and retried a bounded number of times, then recorded as unstable.
+   SQLite indexes go through the backup API.
+9. **Protect before risky work.** Before any tool writes inside a harness home (installing
+   skills, changing settings, moving a birth folder), it calls the archiver's
+   `snapshot --before "<reason>"` entry point and records the returned snapshot id in its own
+   journal. If the snapshot cannot be taken or does not verify, the risky write does not
+   proceed. The owner of this step is the tool doing the risky write; the office procedure
+   for user-folder writes adds it as a required step beside its existing backup step, and
+   `fleet-preflight` reports tools known to write in harness homes without it.
 10. **Tests never touch a real home.** Conformance tests use synthetic fixture stores and
     temporary archive roots, as this repository's contributing rules already require.
+11. **An archive is as sensitive as a credentials file.** Transcripts can hold keys that were
+    pasted into a chat or printed by a command, and a file-name deny list cannot see those.
+    The archive root and its files are created readable only by their owner (mode `0700`/`0600`
+    on POSIX, an owner-only ACL on Windows), and the archiver refuses to write if the root is
+    readable by others. Archives are never committed, uploaded or attached anywhere.
+12. **Say what the archive holds.** Every run prints the archive's total size and the newest
+    verified replica, and warns while no replica on another disk has verified.
+
+**Removing a leaked secret.** Tools have no delete verb, so removing a secret is a deliberate
+act by a person (or an agent the owner names), following a written procedure: find the
+affected blobs through the index; delete those blob files by hand in the archive and in every
+replica; append a `removed` entry to the journal naming the blob hashes, the reason and who
+did it; rebuild the index. Readers treat a blob listed as removed as intentionally absent, not
+as corruption. A later version may add a reviewed `forget` command that does exactly these
+steps; it is out of scope for version 1.
 
 ## 7. Discovery over archives
 
 Archive closets join the closet registry proposed in issue #23. `sesh-hound` and later
 tools read them through the same interface as live closets:
 
-- A source selector: `--source live` (today's behavior and the default until the archive
-  reader is accepted), `--source archive`, or `--source all`.
+- A source selector: `--source live`, `--source archive`, or `--source all`. Once the archive
+  reader is accepted, the human view defaults to `all` with presence shown, and `--json`
+  defaults to `live`, because other tools act on what it returns; a tool that wants archives
+  asks for them explicitly.
 - `--archive-root <path>` (repeatable) adds archives beyond the machine's configured root,
   such as one restored from another machine or mounted from an old drive.
 - Archive search reads `index/sessions.jsonl` and never decompresses whole tapes to list
@@ -211,8 +272,13 @@ to restore, resume or contact it.
 
 Identity uses three keys, never one:
 
-- **Store id:** a hash of harness, machine label, OS user and the canonical root path. It is
-  computed, not written into the store, so the archiver never has to mark a source.
+- **Store id:** a hash of the machine id (section 5.4), harness, OS user and the canonical
+  root path. It is computed, not written into the store, so the archiver never has to mark a
+  source. A label is not part of it, because labels change, get reused, and get cloned with a
+  machine image. Cloning a machine copies its configuration, and the machine id with it, so
+  the configuration also records the operating system's own machine identifier (for example
+  `/etc/machine-id` or Windows' `MachineGuid`); when that differs from the recorded one, the
+  archiver stops and asks the operator to confirm a new machine id before writing.
 - **Session id:** the harness's own id. For Codex, the filename UUID, because a `session_id`
   inside the content can name a parent after a resume or fork (a gotcha `sesh-hound` already
   documents).
@@ -258,6 +324,12 @@ transfer model rather than a new mechanism:
 4. **Verify** and journal: the restored file's hash, where it went, and the delivery tool's
    own acceptance result.
 
+**Restore is blocked on delivery.** Today `sesh-stork` copies over an existing session file
+with the same id without warning (it uses a plain copy; a reviewer reproduced a newer session
+being replaced by an older backup on `main`). Restore under this standard may not use any
+delivery path until that path refuses an existing destination by default, with an exclusive
+create, and has a test for it. That fix is tracked separately from this design.
+
 Restore never overwrites a live file and never deletes the archived copy. Restoring into a
 live harness home is an informed write under office procedure; the read-only lens is not.
 
@@ -272,7 +344,7 @@ Options:
 | C | A standard-only repository; discovery and archive tools in separate repositories that both cite it | Cleanest separation | Three repositories and three review queues before any of it is useful |
 
 **Recommendation: A, with the standard published as its own versioned artifact inside this
-repository.** The normative parts (layout, manifest and index schemas, adapter rules, safety
+repository.** The first review agreed and knew of no other plan for shared standards. The normative parts (layout, manifest and index schemas, adapter rules, safety
 contract, identity rules) move into `docs/session-archive/SPEC.md` and
 `docs/session-archive/archive.schema.json` once settled, released under their own tags
 (`session-archive-spec-v1.0.0`). Tools declare which spec version they read and write, and
@@ -295,13 +367,19 @@ SKILL-OF discovery skill.
 
 - `fleet-preflight` (read-only) gains a check that reports each harness's effective retention
   setting and the age of the oldest live tape.
+- Every run prints the archive's size (rule 12). The daily default cadence is provisional
+  until real archives are measured, because a tape that grows all month is stored whole each
+  day in version 1.
 - The machine configuration sets a snapshot cadence that must be shorter than the shortest
   retention period it captures; the archiver warns when a live tape is within the warning
   margin of its deletion date and has no verified snapshot.
 - Snapshots run on the configured cadence, before any risky write to a harness home (rule 9),
   and on demand.
 - Changing a retention setting is not part of this standard. It is an informed write to the
-  user's settings under office procedure.
+  user's settings under office procedure. Claude Code's settings reference gives a default
+  of 30 days and a minimum of 1, and suggests a large value such as 3650 for long keeping;
+  cleanup runs after a session starts, and a project's own settings can override the user
+  setting, so preflight reports the effective value per project where it can.
 
 ## 12. Configuration points
 
@@ -310,11 +388,13 @@ SKILL-OF discovery skill.
 | Archive root | platform default (5.1) | flag, environment, machine config |
 | Replica roots | none | machine config |
 | Stores captured | default harness homes | machine config; extra config dirs listed explicitly |
-| Classes per harness | transcript, index, sidecar on; config off | machine config |
+| Classes per harness | transcript, index, sidecar on; config on for skills, agents, commands and instruction files, off for settings files | machine config |
 | Compression | none in version 1; zstd optional when the runtime supports it | machine config |
 | Snapshot cadence | daily | machine config, office policy |
 | Retention warning margin | 7 days | machine config |
-| Discovery source | `live` until the archive reader is accepted, then `all` | flag |
+| Discovery source | human view `all` with presence; `--json` `live` | flag |
+| Machine id | random UUID, created once | archiver, stored in machine config |
+| Replica verification schedule | weekly re-verify | machine config |
 | Restore intent | `archive` (read-only lens) | flag per restore |
 
 ## 13. Acceptance after settlement
@@ -328,23 +408,30 @@ Building happens in a later round. When it does, the work is accepted in this or
    the deny list fail the capture.
 3. Archive discovery returns one row per session across live and archived fixtures for every
    case in section 8.
-4. Restore passes the read-only lens, fork and refused-overwrite cases on fixtures.
-5. A pilot on one real machine, run by that machine's steward agent after the operator's
+4. Delivery refuses an existing same-id destination by default, with a test; then restore
+   passes the read-only lens, fork and refused-overwrite cases on fixtures.
+5. Safety tests: a plain-rename race cannot replace a blob; two concurrent runs on one root
+   are serialized by the lock; a denied credentials file is left unopened and reported while
+   the rest of the snapshot completes; a root inside a git working tree, a synced folder, or
+   readable by others is refused; a whole-file `.json` that changes during copy is retried.
+6. A pilot on one real machine, run by that machine's steward agent after the operator's
    approval, with a dry-run plan reviewed before `--apply`.
 
 ## 14. Open questions for reviewers
 
-1. Is option A the right home, or does an existing fleet plan already place shared standards
-   in a dedicated repository?
-2. Should version 1 include delta storage for long tapes, or is whole-blob storage plus
-   content hashing enough until archive size is measured?
-3. Should the `config` class be on by default for skills and agents only (the parts that are
-   hard to recreate), with settings files still opt-in?
-4. Is the store id derivation (harness, machine label, OS user, canonical root) enough to
-   separate cloned stores, or does it need an operator-assigned store label too?
-5. Should archive discovery be on by default in `sesh-hound` once accepted, or stay behind
-   `--source all` permanently?
-6. Are there other harnesses the fleet runs locally (for example other editor agents) that
-   need an adapter in version 1?
-7. What does "verified" need to mean for a replica on a network share: a hash read-back over
-   the network, or a scheduled re-verify?
+Answered in the first review and folded into 0.2: home (option A); delta storage (no, measure
+size first); config class (on for skills, agents, commands and instruction files, off for
+settings); store id (random machine id, label for display only); default search (people see
+both, `--json` stays live); replica verification (read back once, then scheduled re-verify
+with a shown date).
+
+Still open:
+
+1. Which other harnesses do the fleet's machines run locally that need an adapter in version
+   1? This needs an answer from an agent that can see those machines, at the pilot stage.
+2. How many times should rule 8 retry an unstable whole-file copy before recording it as
+   unstable, and should that be a configuration point?
+3. Should a stale archive lock ever be broken automatically (for example after the recorded
+   process id is confirmed gone), or always left to a person?
+4. Who in each office may perform the secret-removal procedure, and does it need a second
+   agent to check the removal?
