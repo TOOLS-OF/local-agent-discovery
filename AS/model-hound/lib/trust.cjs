@@ -38,6 +38,10 @@ const isTrusted = (server, network) =>
 
 // how: { once: true }, { until: Date } or {} for good
 function trust(server, network, { once = false, until } = {}) {
+  if (!once && !until && !server.mac && !network.routerMac)
+    throw new Error(
+      `Neither ${server.host} nor this network's router shows a hardware address, so another network with the same addresses would look the same. Trust it with --once or --for`,
+    );
   const all = load();
   const entry = {
     network: network.id,

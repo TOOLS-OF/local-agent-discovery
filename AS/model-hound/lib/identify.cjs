@@ -10,10 +10,27 @@
 //   billions   parameters, in billions
 //   quant, bytes
 //   cloud      the server passes requests on to another company or machine
-const { request } = require('./http.cjs');
+const { inTurns, request } = require('./http.cjs');
 
 const EMBEDDING = /embed|(^|[-_/])(bge|gte|e5|minilm)[-_]/i;
 const NOT_CHAT = /rerank|whisper|(^|[-_/])tts|stable-diffusion|flux/i;
+
+// Any program can answer, with anything in its list.
+const objects = (list) =>
+  Array.isArray(list)
+    ? list.filter((one) => one && typeof one === 'object')
+    : [];
+
+// Nobody has this many models. A longer list would only hold everything up, so
+// of such a list the loaded ones are read, then the first.
+const MOST = 500;
+const few = (list, isLoaded = () => false) =>
+  list.length > MOST
+    ? [
+        ...list.filter((one) => isLoaded(one)),
+        ...list.filter((one) => !isLoaded(one)),
+      ].slice(0, MOST)
+    : list;
 
 const number = (value) =>
   Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null;
@@ -50,13 +67,16 @@ const model = (fields) => ({
 
 // LM Studio 0.4 and later: GET /api/v1/models. Its documentation doesn't say
 // whether a model that was loaded by hand in the app is listed there as an
-// instance. The older list has a state for every model, so where the new one
-// shows nothing loaded, the older one has the last word.
+// instance. The older list has a state for every model, so a model without an
+// instance counts as loaded when the older list says so.
 function fromLmStudio(list, older = []) {
-  return list.map((entry) => {
-    const other = older.find(
-      (one) => one.id === entry.key && one.state === 'loaded',
-    );
+  const byHand = new Map(
+    older.filter((one) => one.state === 'loaded').map((one) => [one.id, one]),
+  );
+  const isLoaded = (entry) =>
+    Boolean(entry.loaded_instances?.length) || byHand.has(entry.key);
+  return few(list, isLoaded).map((entry) => {
+    const other = byHand.get(entry.key);
     const instances = entry.loaded_instances?.length
       ? entry.loaded_instances
       : other
@@ -86,7 +106,7 @@ function fromLmStudio(list, older = []) {
 // Earlier LM Studio: GET /api/v0/models.
 function fromOldLmStudio(list) {
   const types = { llm: 'chat', vlm: 'chat', embeddings: 'embedding' };
-  return list.map((entry) =>
+  return few(list, (entry) => entry.state === 'loaded').map((entry) =>
     model({
       id: entry.id,
       type: types[entry.type] || 'other',
@@ -101,17 +121,39 @@ function fromOldLmStudio(list) {
   );
 }
 
+async function ollamaRunning(base, options) {
+  const { json } = await request(`${base}/api/ps`, options);
+  if (!Array.isArray(json?.models)) return null;
+  return new Map(
+    objects(json?.models).map((one) => [one.model || one.name, one]),
+  );
+}
+
+// How many models Ollama is asked about at the same time, and for how many
+// times the wait for one answer. The rest is shown without the details.
+const AT_ONCE = 8;
+const PATIENCE = 4;
+
 async function fromOllama(base, tags, options) {
-  const running = (await request(`${base}/api/ps`, options)).json?.models || [];
-  return Promise.all(
-    tags.map(async (entry) => {
-      const id = entry.model || entry.name;
-      const { json: more = {} } = await request(`${base}/api/show`, {
-        ...options,
-        body: { model: id },
-      });
+  const running = (await ollamaRunning(base, options)) || new Map();
+  const until = performance.now() + (options.timeout || 1500) * PATIENCE;
+  const nameOf = (entry) => entry.model || entry.name;
+  return inTurns(
+    few(tags, (entry) => running.has(nameOf(entry))),
+    AT_ONCE,
+    async (entry) => {
+      const id = nameOf(entry);
+      const left = Math.min(options.timeout || 1500, until - performance.now());
+      const { json: more } =
+        left > 0
+          ? await request(`${base}/api/show`, {
+              ...options,
+              timeout: left,
+              body: { model: id },
+            })
+          : {};
       const can = Array.isArray(more?.capabilities) ? more.capabilities : null;
-      const live = running.find((one) => (one.model || one.name) === id);
+      const live = running.get(id);
       const longest = Object.entries(more?.model_info || {}).find(([name]) =>
         name.endsWith('.context_length'),
       );
@@ -138,12 +180,12 @@ async function fromOllama(base, tags, options) {
         bytes: cloud ? null : number(entry.size),
         cloud,
       });
-    }),
+    },
   );
 }
 
 function fromLlamaCpp(list, props) {
-  return list.map((entry) =>
+  return few(list, (entry) => entry.status?.value === 'loaded').map((entry) =>
     model({
       id: entry.id,
       type: typeFromName(entry.id) || 'chat',
@@ -163,7 +205,7 @@ function fromLlamaCpp(list, props) {
 // vLLM loads its models at the start. It doesn't say whether it was started
 // with tool calling, which is off by default.
 const fromVllm = (list) =>
-  list.map((entry) =>
+  few(list).map((entry) =>
     model({
       id: entry.id,
       type: typeFromName(entry.id),
@@ -174,7 +216,9 @@ const fromVllm = (list) =>
   );
 
 const plain = (list) =>
-  list.map((entry) => model({ id: entry.id, type: typeFromName(entry.id) }));
+  few(list).map((entry) =>
+    model({ id: entry.id, type: typeFromName(entry.id) }),
+  );
 
 // Resolves to null when nothing there answers like a model server. With
 // tellLate, a server that didn't answer in time comes back as { late: true }.
@@ -189,13 +233,14 @@ async function ask(base, { timeout, tellLate } = {}) {
   // Ollama has sent null in place of an empty list.
   if (first.json?.object !== 'list' || !(Array.isArray(list) || list === null))
     return null;
-  const entries = (list || []).filter((entry) => typeof entry?.id === 'string');
-  const found = (kind, models, version = null) => ({
+  const entries = objects(list).filter(({ id }) => typeof id === 'string');
+  const found = (kind, models, version = null, listed = entries) => ({
     url: base,
     kind,
     version,
     locked: false,
     models,
+    ...(listed.length > MOST && { unread: listed.length - MOST }),
   });
   const owner = entries[0]?.owned_by;
   if (owner === 'llamacpp') {
@@ -212,32 +257,45 @@ async function ask(base, { timeout, tellLate } = {}) {
     get('/api/v1/models'),
     get('/api/tags'),
   ]);
-  if (Array.isArray(studio?.models) && studio.models.every((one) => one.key)) {
-    const cold = !studio.models.some((one) => one.loaded_instances?.length);
-    const older = cold ? (await get('/api/v0/models'))?.data : [];
-    return found(
-      'LM Studio',
-      fromLmStudio(studio.models, Array.isArray(older) ? older : []),
-    );
+  const keyed = objects(studio?.models).filter(({ key }) => key);
+  if (keyed.length || studio?.models?.length === 0) {
+    const older = await request(`${base}/api/v0/models`, options);
+    return {
+      ...found(
+        'LM Studio',
+        fromLmStudio(keyed, objects(older.json?.data)),
+        null,
+        keyed,
+      ),
+      // Without the older list, a model could be loaded and not show it.
+      ...(!older.status && { unsure: true }),
+    };
   }
-  if (Array.isArray(tags?.models))
+  if (Array.isArray(tags?.models)) {
+    const tagged = objects(tags.models).filter(
+      (one) => typeof (one.model || one.name) === 'string',
+    );
     return found(
       'Ollama',
-      await fromOllama(base, tags.models, options),
+      await fromOllama(base, tagged, options),
       (await get('/api/version'))?.version,
+      tagged,
     );
-  const old = await get('/api/v0/models');
-  if (Array.isArray(old?.data) && old.data.every((one) => one.state))
-    return found('LM Studio', fromOldLmStudio(old.data));
+  }
+  const old = objects((await get('/api/v0/models'))?.data);
+  if (old.length && old.every((one) => one.state))
+    return found('LM Studio', fromOldLmStudio(old), null, old);
   return found('unknown', plain(entries));
 }
 
 // Names come from whatever answered. One with control characters in it could
 // change what a terminal shows, so such a model is left out.
-const isShowable = (text) => typeof text === 'string' && !/\p{C}/u.test(text);
+const isShowable = (text) =>
+  typeof text === 'string' && text.length <= 300 && !/\p{C}/u.test(text);
 
+// A server whose answers make no sense is left out, and the others still count.
 async function identify(base, options) {
-  const server = await ask(base, options);
+  const server = await ask(base, options).catch(() => null);
   return (
     server && {
       ...server,
@@ -251,4 +309,10 @@ async function identify(base, options) {
 
 const unlisted = (id) => model({ id });
 
-module.exports = { billionsFrom, identify, unlisted };
+module.exports = {
+  billionsFrom,
+  identify,
+  isShowable,
+  ollamaRunning,
+  unlisted,
+};

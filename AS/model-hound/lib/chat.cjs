@@ -2,7 +2,7 @@
 const http = require('node:http');
 const https = require('node:https');
 const { request } = require('./http.cjs');
-const { identify } = require('./identify.cjs');
+const { identify, isShowable, ollamaRunning } = require('./identify.cjs');
 const {
   historyOf,
   rememberLoad,
@@ -101,11 +101,14 @@ function createChat(
   target,
   { maxTokens = 800, temperature, patience, onLoad } = {},
 ) {
-  const { url, model, kind, context } = target;
-  let loading;
+  const { url, model, kind } = target;
+  let known;
+  const look = () => ready(target, { onLoad });
   return async (messages, overrides = {}) => {
-    loading ??= ready(target, { onLoad });
-    const id = await loading;
+    // A server unloads models by itself after a while, and loads them again
+    // when they're sent something. So it's asked before every message.
+    known = known && !SAYS.has(kind) ? known : look();
+    const id = await known;
     const limit = overrides.maxTokens ?? maxTokens;
     const started = performance.now();
     const now = () => (performance.now() - started) / 1000;
@@ -127,7 +130,7 @@ function createChat(
           options: {
             temperature,
             num_predict: limit,
-            ...(context && { num_ctx: context }),
+            ...(target.context && { num_ctx: target.context }),
           },
         },
         (event) => {
@@ -181,6 +184,9 @@ function createChat(
   };
 }
 
+// The servers that say which models are loaded.
+const SAYS = new Set(['LM Studio', 'Ollama', 'llama.cpp', 'vLLM']);
+
 // A 9B model has taken nine minutes to load on a real computer.
 const MINUTES = 30;
 // LM Studio goes on loading when nobody waits any more. For this long, a load
@@ -189,6 +195,8 @@ const UNDERWAY = 15 * 60 * 1000;
 // A server can report an error and have the model loaded shortly after.
 const DOUBT = 60 * 1000;
 const LOOK = 10 * 1000;
+// A busy computer can take a while to answer the first time.
+const FIRST_LOOK = 20 * 1000;
 
 // Until the time is up, or before that when the promise settles.
 const pause = (time, sooner) =>
@@ -200,10 +208,37 @@ const pause = (time, sooner) =>
     });
   });
 
-// Loads the model if it isn't loaded, and remembers how that went. Only a
-// model that was named, or picked with loading allowed, gets here without
-// being loaded. Slowness is never taken for failure: the server's own list
-// says when the model is there.
+// Which models are loaded now, and under which name the target is among them.
+async function runningAt({ url, model, key, kind }, timeout) {
+  if (kind === 'Ollama') {
+    const running = await ollamaRunning(url, { timeout });
+    return {
+      id: running?.has(model) ? model : undefined,
+      context: running?.get(model)?.context_length,
+      others: [...(running?.keys() || [])].filter(isShowable),
+      silent: !running,
+    };
+  }
+  const server = await identify(url, { timeout, tellLate: true });
+  const running = (server?.models || []).filter((one) => one.loaded === true);
+  const same = running.filter((one) => (one.key || one.id) === (key || model));
+  return {
+    id: (same.find((one) => one.id === model) || same[0])?.id,
+    others: running.map((one) => one.id),
+    // Half an answer doesn't count as a no.
+    silent: server?.kind !== kind || Boolean(server.unsure),
+  };
+}
+
+// Looks whether the model is loaded now, whatever was true when it was picked,
+// and gives the name to send. LM Studio and Ollama load a model that's sent
+// something, and no request can tell them not to. So this look, right before,
+// is what keeps a model from being loaded unasked. One that's unloaded in the
+// moment between the two is loaded all the same.
+//
+// A model that was named, or picked with loading allowed, is loaded if it isn't
+// there, and how that went is remembered. Slowness is never taken for failure:
+// the server's own list says when the model is there.
 async function ready(
   target,
   {
@@ -214,21 +249,27 @@ async function ready(
     look: every = LOOK,
   } = {},
 ) {
-  const { url, model, key, kind, loaded, nearby } = target;
-  // Trust for one use ends here, before any text goes out.
-  if (nearby) useUp(nearby, { id: nearby.network });
-  if (loaded === true) return model;
+  const { url, model, key, kind, mayLoad, nearby } = target;
+  // Trust for one use ends before any text goes out, and not when none does.
+  const useTrust = () => nearby && useUp(nearby, { id: nearby.network });
   const name = key || model;
-  const look = async () => {
-    const models = (await identify(url, { timeout: LOOK }))?.models || [];
-    const running = models.filter((one) => one.loaded === true);
-    return {
-      id: running.find((one) => (one.key || one.id) === name)?.id,
-      others: running.map((one) => one.id),
-    };
-  };
-  const now = await look();
-  if (now.id) return now.id;
+  const now = await runningAt(target, FIRST_LOOK);
+  if (now.id) {
+    // Another size than it has now would make Ollama load it again.
+    if (!mayLoad && now.context) target.context = now.context;
+    useTrust();
+    return now.id;
+  }
+  // Without this answer, asking for a load could start a second one.
+  if (now.silent && SAYS.has(kind))
+    throw new Error(
+      `${url} didn't say whether ${model} is loaded, so nothing was sent. It may be busy. Try again when it answers`,
+    );
+  if (!mayLoad)
+    throw new Error(
+      `${model} was loaded at ${url} when it was picked, and isn't loaded any more. Nothing was sent, because that would load it again. To load it and go on, name it with --model or add --load`,
+    );
+  useTrust();
 
   const begun = kind === 'LM Studio' && historyOf(url, name)?.started;
   // When the load that's being watched was asked for.
@@ -300,7 +341,7 @@ async function ready(
         asked?.error ? null : asked?.done,
       );
       if (asked?.id) break;
-      const { id } = await look();
+      const { id } = await runningAt(target, LOOK);
       if (id) {
         rememberLoad(url, name);
         return id;
@@ -337,7 +378,8 @@ async function askToLoad({ url, model, key, kind, context }, timeout, signal) {
       model: key,
       ...(context && { context_length: context }),
     });
-    if (!json?.instance_id) throw new Error('the server gave no instance');
+    if (!isShowable(json?.instance_id))
+      throw new Error('the server gave no usable name for what it loaded');
     return json.instance_id;
   }
   if (kind === 'Ollama') {

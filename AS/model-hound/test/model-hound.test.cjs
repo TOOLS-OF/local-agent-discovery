@@ -693,6 +693,7 @@ const loadTarget = (url, model) => ({
   key: model,
   kind: 'LM Studio',
   loaded: false,
+  mayLoad: true,
 });
 
 test('a slow load is not a failure, and is not started twice', () => {
@@ -755,3 +756,215 @@ test('a load that failed is one the server refused, and stays refused', () =>
       assert.match(after.stderr, /didn't load there on/);
     },
   ));
+
+const chatted = (asked) =>
+  asked.filter(({ path: at }) => /chat|generate|load/.test(at)).length;
+const answered = (_, response) =>
+  events(response, [{ choices: [{ delta: { content: 'Hello' } }] }]);
+
+test('a model that was unloaded since the pick is not loaded by a message', () => {
+  const one = warmModel();
+  const cold = fake.studioModel('made-up/one');
+  const models = [one];
+  return using(
+    fake.studio(models, {
+      '/v1/chat/completions': answered,
+      '/api/v1/models/load': { status: 'loaded', instance_id: 'one:1' },
+    }),
+    async ({ url, asked }) => {
+      const say = [{ role: 'user', content: 'Hi' }];
+      const { target } = await choose({ endpoint: url });
+      const ask = createChat(target);
+      assert.equal((await ask(say)).text, 'Hello');
+      assert.equal(chatted(asked), 1);
+      models[0] = cold;
+      // In the middle of a conversation, and before one.
+      for (const next of [ask, createChat(target)])
+        await assert.rejects(next(say), /isn't loaded any more.*Nothing/s);
+      assert.equal(chatted(asked), 1);
+      // Whoever names the model has allowed loading it.
+      const named = await choose({ endpoint: url, model: 'made-up/one' });
+      await createChat(named.target)(say);
+      assert.equal(chatted(asked), 3);
+    },
+  );
+});
+
+test('an Ollama model that was unloaded since the pick is left alone', () => {
+  const running = [{ name: 'one:8b', context_length: 16384 }];
+  return using(
+    fake.ollama(
+      [{ name: 'one:8b', show: { capabilities: ['completion'] } }],
+      running,
+      {
+        '/api/chat': (_, response) =>
+          events(response, [{ message: { content: 'Hello' }, done: true }], ''),
+      },
+    ),
+    async ({ url, asked }) => {
+      const { target } = await choose({ endpoint: url });
+      const ask = createChat(target);
+      // Loaded again with another size since: that size is kept.
+      running[0].context_length = 32768;
+      await ask([{ role: 'user', content: 'Hi' }]);
+      assert.equal(asked.at(-1).body.options.num_ctx, 32768);
+      asked.length = 0;
+      running.pop();
+      await assert.rejects(
+        createChat(target)([{ role: 'user', content: 'Hi' }]),
+        /isn't loaded any more/,
+      );
+      assert.equal(chatted(asked), 0);
+    },
+  );
+});
+
+test('nothing is sent when the server does not say if the model is still there', () => {
+  const routes = fake.studio([warmModel()]);
+  return using(routes, async ({ url, asked }) => {
+    const { target } = await choose({ endpoint: url });
+    for (const path_ of Object.keys(routes)) delete routes[path_];
+    await assert.rejects(
+      createChat(target)([{ role: 'user', content: 'Hi' }]),
+      /didn't say whether/,
+    );
+    assert.equal(chatted(asked), 0);
+  });
+});
+
+for (const [what, routes] of Object.entries({
+  'LM Studio list': { '/api/v1/models': { models: [null] } },
+  'Ollama list': { '/api/tags': { models: [null, 7, { name: {} }] } },
+  'older LM Studio list': {
+    '/api/v1/models': { models: [fake.studioModel('odd')] },
+    '/api/v0/models': fake.list([null]),
+  },
+  instances: {
+    '/api/v1/models': {
+      models: [{ key: 'odd', loaded_instances: { length: 1 } }],
+    },
+  },
+}))
+  test(`an odd ${what} does not end the search`, () =>
+    using({ '/v1/models': fake.list([null]), ...routes }, async (odd) =>
+      using(fake.studio([warmModel()]), async (good) => {
+        const { servers } = await findLocal({ ports: [odd.port, good.port] });
+        assert.ok(
+          servers.some(({ url, models }) => url === good.url && models.length),
+        );
+      }),
+    ));
+
+test('the name a server gives after loading is checked like the others', () =>
+  using(
+    fake.studio([fake.studioModel('made-up/one')], {
+      '/api/v1/models/load': {
+        status: 'loaded',
+        instance_id: 'one\u001b[2J',
+      },
+    }),
+    async ({ url }) => {
+      await assert.rejects(
+        ready(loadTarget(url, 'made-up/one'), { look: 20, doubt: 60 }),
+        /gave no usable name/,
+      );
+    },
+  ));
+
+test('a server with a huge list is asked about few, loaded ones first', () => {
+  let [open, most] = [0, 0];
+  const names = Array.from({ length: 60000 }, (_, at) => ({
+    name: `m${at}:8b`,
+  }));
+  const routes = fake.ollama(names, [
+    { name: 'm59999:8b', context_length: 16384 },
+  ]);
+  routes['/api/show'] = (_, response) => {
+    most = Math.max(most, ++open);
+    response.writeHead(200);
+    setTimeout(() => {
+      open--;
+      response.end('{"capabilities":["completion","tools"]}');
+    }, 5);
+  };
+  return using(routes, async ({ url, asked }) => {
+    const started = Date.now();
+    const { best: one, servers } = await choose({ endpoint: url });
+    assert.equal(one.id, 'm59999:8b');
+    assert.equal(one.tools, true);
+    assert.ok(most <= 8, `${most} at once`);
+    assert.ok(asked.length <= 520, `${asked.length} requests`);
+    assert.equal(servers[0].unread, 59500);
+    assert.ok(Date.now() - started < 10000);
+  });
+});
+
+test('a server that answers slowly about each model is not waited for', () => {
+  const names = Array.from({ length: 300 }, (_, at) => ({ name: `m${at}:8b` }));
+  const routes = fake.ollama(names, [names[0]]);
+  routes['/api/show'] = (_, response) => response.flushHeaders();
+  return using(routes, async ({ url }) => {
+    const started = Date.now();
+    const { models } = await identify(url, { timeout: 200 });
+    assert.equal(models.length, 300);
+    assert.ok(Date.now() - started < 3000);
+  });
+});
+
+test('LM Studio: the older list also counts when another model is loaded', () =>
+  using(
+    fake.studio(
+      [
+        warmModel({
+          key: 'tiny',
+          params_string: '1B',
+          loaded_instances: [{ id: 'tiny', config: { context_length: 4096 } }],
+        }),
+        fake.studioModel('made-up/eight'),
+      ],
+      {
+        // Its documentation doesn't show a loaded size.
+        '/api/v0/models': fake.list([
+          { id: 'tiny', state: 'loaded' },
+          { id: 'made-up/eight', state: 'loaded' },
+        ]),
+      },
+    ),
+    async ({ url }) => {
+      const { best: one, servers } = await choose({ endpoint: url });
+      assert.equal(one.id, 'made-up/eight');
+      assert.equal(servers[0].models[0].context, 4096);
+    },
+  ));
+
+test('trust for good needs a hardware address to hold on to', () => {
+  const server = { host: '10.0.0.5', port: 1234, mac: null, kind: 'x' };
+  const nowhere = { id: 'beef', range: '10.0.0.0/24', routerMac: null };
+  assert.throws(() => trust(server, nowhere), /--once or --for/);
+  trust(server, nowhere, { once: true });
+  trust(server, nowhere, { until: new Date(Date.now() + 1e5) });
+  trust(server, { ...nowhere, id: 'f00d', routerMac: 'aa' });
+  trust({ ...server, mac: 'bb' }, nowhere);
+});
+
+test('half an answer never leads to a second load', () => {
+  const routes = fake.studio([fake.studioModel('made-up/one')], {
+    '/api/v1/models/load': { status: 'loaded', instance_id: 'one:1' },
+  });
+  return using(routes, async ({ url, asked }) => {
+    const breakOff = (_, response) => {
+      response.writeHead(200);
+      response.destroy();
+    };
+    for (const part of ['/api/v0/models', '/api/v1/models']) {
+      const whole = routes[part];
+      routes[part] = breakOff;
+      await assert.rejects(
+        ready(loadTarget(url, 'made-up/one')),
+        /didn't say whether/,
+      );
+      routes[part] = whole;
+    }
+    assert.equal(chatted(asked), 0);
+  });
+});

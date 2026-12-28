@@ -76,6 +76,10 @@ It's tied to the network, the server machine's hardware address and the port.
 When the router gives the desktop a new address, trust holds. On another
 network, for another machine at the same address or on another port, it doesn't.
 
+When neither the router nor the server shows a hardware address, only the
+addresses are left to go by, and many homes use the same ones. Such a server can
+be trusted for one job or for a while, and not for good.
+
 It doesn't protect against somebody on the same network who copies the
 desktop's hardware address, and what's sent isn't encrypted. On Wi-Fi that you
 share with strangers, that matters. `--endpoint` skips all of this: naming an
@@ -99,6 +103,14 @@ whatever the sizes. When none is loaded, nothing is picked. The message names on
 that would do, with the command that loads it. Loading takes memory from whatever
 else runs there and can fail, so it happens only when you name a model or say
 `--load`.
+
+A server also unloads a model by itself when nobody uses it, and loads it again
+when it's sent a message. So the server is asked again right before every
+message. When the model is gone, nothing is sent, unless you named it or said
+`--load`. That can't be made airtight: LM Studio's documentation shows no way for
+a request to say "don't load". A model that's unloaded in the moment between that
+look and the message is loaded again. To rule that out, turn off **Just in Time
+Model Loading** in LM Studio's server settings.
 
 Loading can take many minutes, and nine were seen for a 9B model. So slowness is
 never taken for failure. It watches the server's own list until the model is
@@ -145,7 +157,14 @@ for the size that the job needs.
 | vLLM                    | always loaded | yes          | no    | from the name |
 | Any other               | no            | no           | no    | from the name |
 
-What a server doesn't tell is shown as unknown, never guessed.
+What a server doesn't tell is shown as unknown, never guessed. A server whose
+answers make no sense is left out. Of a list of more than 500 models, the loaded
+ones are read first, and only 500 in all.
+
+**LM Studio's LM Link** serves models that run on a linked computer as if they
+ran on this one, and its documentation names no field that tells them apart. So
+"on this machine" isn't certain there. The text can go on to the linked computer,
+and the check whether a model fits in memory looks at this computer's memory.
 
 ## Tried on
 
