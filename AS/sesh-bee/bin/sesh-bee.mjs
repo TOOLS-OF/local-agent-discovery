@@ -12,7 +12,6 @@
 
 import * as fs from 'fs';
 import * as readline from 'readline';
-import sessionFacts from '../../lib/session-facts.js';
 
 async function slurpTurns(jsonlPath, options = {}) {
   const turns = [];
@@ -100,16 +99,56 @@ function splatToMarkdown(turns, options = {}) {
   return md;
 }
 
-async function main() {
-  const session = sessionFacts.findSession(process.argv[2], process.cwd(), ['claude-code']);
-  if (!session) {
-    throw new Error(process.argv[2]
-      ? `No Claude Code session ${process.argv[2]}`
-      : 'No Claude Code session from this folder. Name one by its file or id');
+// NOTE (fixed 2026-10-07): the original version of this tool defaulted
+// --session to one person's real session log on their own machine when
+// the argument was omitted.
+// That's the exact "silent default" failure shape the rest of this toolkit
+// (sesh-falcon, sesh-hound, sesh-nautilus, sesh-stork) explicitly refuses to
+// allow: a caller who forgets the argument doesn't get an error, they
+// silently slurp a DIFFERENT real session than the one they meant to. Now
+// --session/--output are explicit named flags; --session is required, with
+// no fallback to anyone's personal path.
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--session') args.sessionPath = argv[++i];
+    else if (a === '--output') args.outputPath = argv[++i];
+    else if (a === '--max-lines') args.maxLines = parseInt(argv[++i], 10);
+    else if (a === '--help' || a === '-h') args.help = true;
   }
-  const jsonlPath = session.file;
-  const outputPath = process.argv[3] || './microfiche-output.md';
-  const maxLines = process.argv[4] ? parseInt(process.argv[4]) : null;
+  return args;
+}
+
+function printHelp() {
+  console.log(`sesh-bee (slurp-splat) — extract real dialogue turns from a Claude Code
+session JSONL and format as scannable markdown microfiche.
+
+Usage:
+  sesh-bee --session <path-to-session.jsonl> [--output <path.md>] [--max-lines N]
+
+  --session     Path to the Claude Code session JSONL file (required — no
+                default; omitting it is an error, not a fallback to any
+                particular prior session).
+  --output      Output markdown file path (default: ./microfiche-output.md)
+  --max-lines   Maximum lines to process from the JSONL (default: entire file)
+
+Example:
+  sesh-bee --session ~/.claude/projects/<slug>/<session-id>.jsonl --output microfiche.md --max-lines 50000`);
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) { printHelp(); return; }
+  if (!args.sessionPath) {
+    console.error('sesh-bee error: --session is required (no default — see --help).');
+    printHelp();
+    process.exitCode = 1;
+    return;
+  }
+  const jsonlPath = args.sessionPath;
+  const outputPath = args.outputPath || './microfiche-output.md';
+  const maxLines = Number.isInteger(args.maxLines) ? args.maxLines : null;
 
   console.log(`Slurping ${jsonlPath}...`);
   const turns = await slurpTurns(jsonlPath, { maxLines });
@@ -124,6 +163,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`sesh-bee: ${error.message}`);
+  console.error(`sesh-bee error: ${error.message}`);
   process.exitCode = 1;
 });

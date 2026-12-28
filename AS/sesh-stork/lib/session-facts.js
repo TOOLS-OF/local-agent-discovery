@@ -17,7 +17,7 @@ const asId = (id) =>
 // only looking at such a path already signs in there.
 const asFolder = (folder) => {
   if (typeof folder !== 'string') return null;
-  // Codex writes C:\\work as \\\\?\\C:\\work on Windows.
+  // Codex can put \\?\ in front of a drive on Windows.
   const short = folder.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
   return /^(?:[A-Za-z]:[\\/]|\/(?![\\/]))/.test(short) && !/\p{Cc}/u.test(short)
     ? short
