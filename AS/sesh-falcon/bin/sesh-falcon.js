@@ -103,9 +103,13 @@ async function main(argv = process.argv.slice(2), runtime = {}) {
     if (args.dryRun) return;
   }
 
-  const execSync = runtime.execSync || require('child_process').execSync;
-  execSync(built.command, { cwd: built.cwd, stdio: 'inherit' });
-  return 0;
+  if (!fs.existsSync(built.cwd) || !fs.statSync(built.cwd).isDirectory()) {
+    throw new Error(`No such folder: ${built.cwd}`);
+  }
+  const run = runtime.runProgram || require('../../../lib/run-program.js').runProgram;
+  const { status, error } = run(built.program, built.args, { cwd: built.cwd, stdio: 'inherit' });
+  if (error) throw error;
+  return status === null ? 1 : status;
 }
 
 if (require.main === module) {
