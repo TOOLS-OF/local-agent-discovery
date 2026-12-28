@@ -40,6 +40,40 @@ test('deliver writes one copy and leaves the source alone', async () => {
   }
 });
 
+test('deliver never replaces another session', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stork-'));
+  try {
+    const live = path.join(root, 'projects', '-home-user', 'abc.jsonl');
+    const backup = path.join(root, 'backup.jsonl');
+    fs.mkdirSync(path.dirname(live), { recursive: true });
+    fs.writeFileSync(live, '{"type":"user"}\n{"type":"assistant"}\n');
+    fs.writeFileSync(backup, '{"type":"user"}\n');
+    await assert.rejects(
+      delivery(path.join(root, 'projects')).deliver(backup, '/home/user', 'abc'),
+      (e) => e.message.includes(live) && e.message.includes(backup),
+    );
+    assert.equal(
+      fs.readFileSync(live, 'utf8'),
+      '{"type":"user"}\n{"type":"assistant"}\n',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('delivering the same bytes twice is fine', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stork-'));
+  try {
+    const source = path.join(root, 'in.jsonl');
+    fs.writeFileSync(source, '{"type":"user"}\n');
+    const to = delivery(path.join(root, 'projects'));
+    const first = await to.deliver(source, '/home/user', 'abc');
+    assert.equal(await to.deliver(source, '/home/user', 'abc'), first);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // Runs the real command from inside a temporary folder that holds `app`, and
 // returns the folder it delivered to next to the one Claude Code reads for app.
 function deliveredFolder(typed, prepare = () => {}) {

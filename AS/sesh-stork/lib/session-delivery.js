@@ -24,6 +24,15 @@ function resolveProjectFolder(folder) {
   }
 }
 
+function sameBytes(a, b) {
+  try {
+    return fs.statSync(a).size === fs.statSync(b).size && fs.readFileSync(a).equals(fs.readFileSync(b));
+  } catch (e) {
+    if (e.code === 'ENOENT') return false; // a link that leads nowhere
+    throw e;
+  }
+}
+
 class SessionDelivery {
   // Returns the on-disk directory this harness would use for a given cwd.
   computeDestinationDir(cwd) { throw new Error('impl'); }
@@ -65,7 +74,19 @@ class ClaudeSessionDelivery extends SessionDelivery {
     if (path.resolve(destFile) === path.resolve(sessionFile)) {
       throw new Error('deliver(): source and destination are the same file - refusing to no-op copy onto itself');
     }
-    fs.copyFileSync(sessionFile, destFile);
+    try {
+      // Fails when the file exists, in one step: a check before the copy would
+      // leave a moment in which the harness can start writing that session.
+      fs.copyFileSync(sessionFile, destFile, fs.constants.COPYFILE_EXCL);
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      if (!sameBytes(sessionFile, destFile)) {
+        throw new Error(
+          `a different session is already at ${destFile}. Left it as it is, and did not deliver ${sessionFile}. ` +
+          'Use another --session-id or --cwd, or move the existing file away first'
+        );
+      }
+    }
     return destFile;
   }
 
