@@ -91,8 +91,8 @@ function splatToMarkdown(turns, options = {}) {
 }
 
 // NOTE (fixed 2026-10-07): the original version of this tool defaulted
-// --session to a specific person's real session path
-// (C:\Users\victorb\...\e4044d15-....jsonl) when the argument was omitted.
+// --session to one person's real session log on their own machine when
+// the argument was omitted.
 // That's the exact "silent default" failure shape the rest of this toolkit
 // (sesh-falcon, sesh-hound, sesh-nautilus, sesh-stork) explicitly refuses to
 // allow: a caller who forgets the argument doesn't get an error, they
