@@ -1,9 +1,13 @@
 # Session archive and restore: design round
 
-Status: **draft for review, version 0.2 (2026-12-28).** This is a design, not an
+Status: **draft for review, version 0.3 (2026-12-28).** This is a design, not an
 implementation. Nothing in this document adds code, changes a discovery command, or
 authorizes any agent to copy, move or restore a session on any machine. Building starts
 only after reviewers settle the open questions at the end.
+
+Changes in 0.3, from the owner: the archive never relies on a retention setting, because that
+setting fails open (section 11); snapshots run before each launch; each run reports vanished
+sessions and missing or unreadable settings files.
 
 Changes in 0.2, from the first review: restore is blocked until delivery refuses to replace
 an existing session (it does not today); create-only writes use an exclusive create and a lock
@@ -21,7 +25,9 @@ in three ways:
 1. **Retention.** Claude Code deletes local transcripts that have been inactive longer than
    its `cleanupPeriodDays` setting (30 days by default, per Claude Code's settings
    documentation; verify against each installed version). Old sessions disappear one day
-   at a time and cannot be recovered later.
+   at a time and cannot be recovered later. Setting a long value does not make them safe:
+   the setting fails open, so a reset or malformed settings file silently returns to the
+   30-day default and the next start deletes everything older.
 2. **Bad writes.** A helper agent that was installing skills ran a script whose home-folder
    path was wrong, and it overwrote a user's whole Claude configuration folder. Every
    session, skill and setting created before that day was lost. Nothing had a copy.
@@ -365,21 +371,40 @@ SKILL-OF discovery skill.
 
 ## 11. Retention and cadence
 
-- `fleet-preflight` (read-only) gains a check that reports each harness's effective retention
-  setting and the age of the oldest live tape.
-- Every run prints the archive's size (rule 12). The daily default cadence is provisional
-  until real archives are measured, because a tape that grows all month is stored whole each
-  day in version 1.
-- The machine configuration sets a snapshot cadence that must be shorter than the shortest
-  retention period it captures; the archiver warns when a live tape is within the warning
-  margin of its deletion date and has no verified snapshot.
-- Snapshots run on the configured cadence, before any risky write to a harness home (rule 9),
-  and on demand.
-- Changing a retention setting is not part of this standard. It is an informed write to the
-  user's settings under office procedure. Claude Code's settings reference gives a default
-  of 30 days and a minimum of 1, and suggests a large value such as 3650 for long keeping;
-  cleanup runs after a session starts, and a project's own settings can override the user
-  setting, so preflight reports the effective value per project where it can.
+**The archive never depends on a retention setting.** Claude Code's `cleanupPeriodDays` fails
+open: if the settings file is reset, deleted, or made unreadable by one stray quote or brace,
+Claude Code does not see the custom value, falls back to its 30-day default, and deletes every
+older transcript at its next start. A long retention value is therefore treated as a hint,
+never as protection. The archive's protection comes from independent copies outside every
+harness home, taken often enough to beat the shortest window a fallback could produce.
+
+- **Cadence beats the fallback, not the setting.** The machine configuration's snapshot cadence
+  must be shorter than the shortest window the harness could fall back to (30 days for Claude
+  Code today), whatever the configured retention says. The default is daily. Every run prints
+  the archive's size (rule 12); the daily default is provisional until real archives are
+  measured, because a tape that grows all month is stored whole each day in version 1.
+- **Snapshot before launch.** Cleanup runs when a session starts, so the safest moment to copy
+  is just before one starts. Launchers in this repository (`sesh-falcon`, and any wrapper an
+  office uses to start agents) call `snapshot --before launch` first when an archive is
+  configured. A launch is not blocked if that snapshot fails, but the failure is printed and
+  journaled.
+- **Detect loss, not just risk.** Each snapshot compares the live closet with the previous
+  snapshot and reports tapes that have vanished from the live closet since then ("N sessions
+  no longer in the live store; archived copies verified"). A sudden drop is reported as a
+  probable cleanup or wipe, with the dates of the vanished tapes, so the cause is found the
+  same day.
+- **Detect a fallback before it bites.** `fleet-preflight` and every archiver run read each
+  settings layer the harness reads (user, project, local, managed) read-only and report, per
+  layer: file missing, file unreadable or not valid JSON, retention key absent, or a value
+  shorter than the cadence margin. Any of these is a loud warning, because it means the
+  harness will use its default at the next start. The check reports; it never edits a
+  settings file.
+- **Warn on age.** The archiver warns when a live tape is within the warning margin of the
+  30-day fallback date and has no verified snapshot.
+- **Changing a retention setting** stays outside this standard. It is an informed write to the
+  user's settings under office procedure. Claude Code's settings reference gives a default of
+  30 days and a minimum of 1, and suggests a large value such as 3650 for long keeping; a
+  project's own settings can override the user setting.
 
 ## 12. Configuration points
 
@@ -390,7 +415,7 @@ SKILL-OF discovery skill.
 | Stores captured | default harness homes | machine config; extra config dirs listed explicitly |
 | Classes per harness | transcript, index, sidecar on; config on for skills, agents, commands and instruction files, off for settings files | machine config |
 | Compression | none in version 1; zstd optional when the runtime supports it | machine config |
-| Snapshot cadence | daily | machine config, office policy |
+| Snapshot cadence | daily, and before each launch; must beat the 30-day fallback, not the configured retention | machine config, office policy |
 | Retention warning margin | 7 days | machine config |
 | Discovery source | human view `all` with presence; `--json` `live` | flag |
 | Machine id | random UUID, created once | archiver, stored in machine config |
