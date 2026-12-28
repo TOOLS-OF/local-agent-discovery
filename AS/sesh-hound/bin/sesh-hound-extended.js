@@ -123,9 +123,10 @@ async function discoverByTitle() {
   // Codex (via SQLite)
   try {
     const dbPath = path.join(HOME, '.codex', 'sqlite', 'codex-dev.db');
-    if (fs.existsSync(dbPath)) {
+    const sqlite = findSqlite();
+    if (sqlite && fs.existsSync(dbPath)) {
       const q = `SELECT thread_id, display_title FROM local_thread_catalog WHERE display_title LIKE '%${queryArg.replace(/'/g, "''")}%';`;
-      const res = execFileSync(findSqlite() || 'sqlite3', [dbPath], {input: q, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024});
+      const res = execFileSync(sqlite, [dbPath], {input: q, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024});
       for (const line of res.split('\n').filter(l => l.trim())) {
         const [sid, ...titleParts] = line.split('|');
         const title = titleParts.join('|');
