@@ -29,7 +29,8 @@ sesh-stork <finished-session-file>
 
 The file says its own id, folder and harness, so none of them has to be typed.
 When its folder isn't on this machine, the current folder is used. What was used
-is printed.
+is printed. The check starts `claude` in the folder, so it runs there only when
+that's the current folder or you name it with `--cwd`.
 
 `--session` is delivered as-is — sesh-stork doesn't inspect or care how many
 compaction chambers it contains, from a completely fresh zero-history session

@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync } = require('child_process');
+const { checkSessionId, runProgram } = require('./run-program.js');
 
 function homeDir() {
   return process.env.USERPROFILE || process.env.HOME || os.homedir();
@@ -58,6 +58,7 @@ class ClaudeSessionDelivery extends SessionDelivery {
   }
 
   async deliver(sessionFile, cwd, sessionId) {
+    checkSessionId(sessionId);
     const destDir = this.computeDestinationDir(cwd);
     fs.mkdirSync(destDir, { recursive: true });
     const destFile = path.join(destDir, `${sessionId}.jsonl`);
@@ -80,13 +81,21 @@ class ClaudeSessionDelivery extends SessionDelivery {
   async verifyBoot(sessionFilePath, cwd) {
     const probe = `SESH-STORK-BOOT-CHECK-${path.basename(sessionFilePath, '.jsonl').slice(0, 8)}`;
     try {
-      const raw = execSync(
-        `claude --resume "${sessionFilePath}" -p "Reply with exactly and only this token: ${probe}"`,
-        { cwd, encoding: 'utf8', timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
+      const { status, stdout, stderr, error } = runProgram(
+        'claude',
+        ['--resume', sessionFilePath, '-p', `Reply with exactly and only this token: ${probe}`],
+        { cwd, encoding: 'utf8', timeout: 120000, maxBuffer: 10 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
       );
-      return { ok: raw.includes(probe), raw: raw.trim() };
+      if (error || status !== 0) {
+        return {
+          ok: false,
+          raw: (stdout || '') + (stderr || ''),
+          error: error ? error.message : `claude ended with ${status}`,
+        };
+      }
+      return { ok: stdout.includes(probe), raw: stdout.trim() };
     } catch (e) {
-      return { ok: false, raw: (e.stdout || '') + (e.stderr || ''), error: e.message };
+      return { ok: false, raw: '', error: e.message };
     }
   }
 }

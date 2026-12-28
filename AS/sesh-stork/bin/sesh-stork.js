@@ -9,6 +9,7 @@
 // only job is "place it correctly, confirm it's alive."
 const fs = require('fs');
 const path = require('path');
+const { valueOf } = require('../lib/run-program.js');
 const { readSessionFacts } = require('../lib/session-facts.js');
 const { createSessionDelivery, resolveProjectFolder } = require('../lib/session-delivery.js');
 
@@ -16,10 +17,10 @@ function parseArgs(argv) {
   const args = { verify: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--session') args.session = argv[++i];
-    else if (a === '--cwd') args.cwd = argv[++i];
-    else if (a === '--session-id') args.sessionId = argv[++i];
-    else if (a === '--to-harness') args.toHarness = argv[++i];
+    if (a === '--session') args.session = valueOf(a, argv[++i]);
+    else if (a === '--cwd') args.cwd = valueOf(a, argv[++i]);
+    else if (a === '--session-id') args.sessionId = valueOf(a, argv[++i]);
+    else if (a === '--to-harness') args.toHarness = valueOf(a, argv[++i]);
     else if (a === '--no-verify') args.verify = false;
     else if (a === '--json') args.json = true;
     else if (a === '--help' || a === '-h') args.help = true;
@@ -41,7 +42,8 @@ Usage:
                  Default: the folder the file names, or the current one if that isn't on this machine
   --session-id   The session id. Default: the one in the file
   --to-harness   Target harness. Default: the one that the file is written for
-  --no-verify    Skip the boot check (deliver only)
+  --no-verify    Skip the boot check (deliver only). It's also skipped in a folder that only
+                 the file names, until you name it with --cwd
   --json         Print machine-readable result
 
 Currently supported: --to-harness claude-code
@@ -58,17 +60,26 @@ async function main() {
   const session = path.resolve(args.session);
   const facts = readSessionFacts(session);
   const sessionId = args.sessionId || facts.sessionId;
-  if (!sessionId) throw new Error(`${session} names no session id. Give one with --session-id`);
+  if (!sessionId) throw new Error(`${session} has no session id of the usual form. Give one with --session-id`);
   if (facts.sessionId && facts.sessionId !== sessionId)
     throw new Error(`--session-id is ${sessionId}, but the file says ${facts.sessionId}`);
-  const cwd = resolveProjectFolder(args.cwd || (facts.cwd && fs.existsSync(facts.cwd) ? facts.cwd : '.'));
+  const here = resolveProjectFolder('.');
+  const cwd = args.cwd || (facts.cwd && fs.existsSync(facts.cwd))
+    ? resolveProjectFolder(args.cwd || facts.cwd)
+    : here;
   const toHarness = args.toHarness || facts.harness || 'claude-code';
 
   const delivery = createSessionDelivery(toHarness);
   const destFile = await delivery.deliver(session, cwd, sessionId);
 
   let bootResult = null;
-  if (args.verify) {
+  // The check starts claude in the folder, and claude acts on the settings it
+  // finds there. So a folder that only the file named is left alone.
+  const known = Boolean(args.cwd) || cwd === here;
+  if (args.verify && !known) {
+    console.error(`sesh-stork: not started in ${cwd}, because only the file names that folder. Add --cwd to check it there`);
+  }
+  if (args.verify && known) {
     bootResult = await delivery.verifyBoot(destFile, cwd);
   }
 

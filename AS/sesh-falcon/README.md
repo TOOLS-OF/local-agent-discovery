@@ -48,7 +48,9 @@ Git provenance is explicitly `UNKNOWN` rather than spawning Git. It does not
 claim remote freshness. `MATCH` exits 0, other comparison states
 exit 1, and configuration/read errors exit 2.
 
-Without `--session` it takes the newest session from this folder. The folder and
+Without `--session`, and only in a terminal, it takes the newest session from
+this folder. An agent has to name one, because the newest is often its own. An id
+has to be whole. The folder and
 the harness come from the session's log.
 
 - **`--model` on Codex** defaults to the model that the session last used. That

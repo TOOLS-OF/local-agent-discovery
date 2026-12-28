@@ -22,13 +22,18 @@ const { findSource, freeName, harnessOf } = require('../lib/find-files.cjs');
 
 function parseArgs(argv) {
   const args = { files: [] };
+  // An empty value is mostly a script's unset variable, not "not given".
+  const valueOf = (option, value) => {
+    if (!value) throw new Error(`${option} needs a value`);
+    return value;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--source') args.source = argv[++i];
-    else if (a === '--target') args.target = argv[++i];
-    else if (a === '--output') args.output = argv[++i];
-    else if (a === '--from-harness') args.fromHarness = argv[++i];
-    else if (a === '--to-harness') args.toHarness = argv[++i];
+    if (a === '--source') args.source = valueOf(a, argv[++i]);
+    else if (a === '--target') args.target = valueOf(a, argv[++i]);
+    else if (a === '--output') args.output = valueOf(a, argv[++i]);
+    else if (a === '--from-harness') args.fromHarness = valueOf(a, argv[++i]);
+    else if (a === '--to-harness') args.toHarness = valueOf(a, argv[++i]);
     else if (a === '--json') args.json = true;
     else if (a === '--help' || a === '-h') args.help = true;
     else if (!a.startsWith('-')) args.files.push(a);

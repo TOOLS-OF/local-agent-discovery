@@ -68,7 +68,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFileSync, execSync } = require('child_process');
+const { execFileSync } = require('child_process');
+const findSqlite = require('./find-sqlite.js');
 
 const HOME = os.homedir();
 const args = process.argv.slice(2);
@@ -253,30 +254,12 @@ function scanClaudeCode() {
 // a simple SQL LIKE in both directions; the DB read itself is the real
 // time saved. Returns null (not []) on any failure so the caller can fall
 // back cleanly — a `null` means "didn't work," not "found nothing."
-// Resolves the real absolute path to the sqlite3 executable once. Plain
-// `execFileSync('sqlite3', ...)` throws ENOENT on Windows for some real
-// installs (confirmed: a WinGet-Links-shim install where `where sqlite3`
-// resolves fine via cmd.exe's own PATH search, but Node's CreateProcess
-// call without a shell does not find it the same way) even though the
-// executable genuinely exists and is directly invocable once you have its
-// real path. Resolving via `where` (Windows) / `command -v` (else) once
-// and calling THAT absolute path directly avoids needing `shell: true` at
-// all for the real sqlite3 invocation - no shell-escaping caveats, no
-// deprecation warning, same reliability.
+// Resolves the absolute path to the sqlite3 executable once. A bare
+// `execFileSync('sqlite3', ...)` throws ENOENT on Windows for some installs
+// (confirmed with a WinGet-Links shim), and the path itself works there.
 let _sqlite3Path;
 function resolveSqlite3() {
-  if (_sqlite3Path !== undefined) return _sqlite3Path;
-  try {
-    // A plain fixed string through execSync (not an args array through
-    // execFileSync+shell:true) avoids Node's args-array-with-shell
-    // deprecation warning entirely - "sqlite3" here is a hardcoded
-    // literal, never interpolated input, so a plain shell string is safe.
-    const cmd = process.platform === 'win32' ? 'where sqlite3' : 'command -v sqlite3';
-    const out = execSync(cmd, { encoding: 'utf8' }).trim();
-    _sqlite3Path = out.split('\n')[0].trim() || null;
-  } catch (e) {
-    _sqlite3Path = null;
-  }
+  if (_sqlite3Path === undefined) _sqlite3Path = findSqlite();
   return _sqlite3Path;
 }
 

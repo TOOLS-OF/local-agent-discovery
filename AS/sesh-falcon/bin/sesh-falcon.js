@@ -8,17 +8,18 @@
 // one watching.
 const fs = require('node:fs');
 const path = require('node:path');
+const { valueOf } = require('../../../lib/run-program.js');
 
 function parseArgs(argv) {
   const args = { dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--session') args.sessionRef = argv[++i];
-    else if (a === '--cwd') args.cwd = argv[++i];
-    else if (a === '--model') args.model = argv[++i];
+    if (a === '--session') args.sessionRef = valueOf(a, argv[++i]);
+    else if (a === '--cwd') args.cwd = valueOf(a, argv[++i]);
+    else if (a === '--model') args.model = valueOf(a, argv[++i]);
     else if (a === '--skip-permissions') args.skipPermissions = true;
     else if (a === '--no-skip-permissions') args.skipPermissions = false;
-    else if (a === '--harness') args.harness = argv[++i];
+    else if (a === '--harness') args.harness = valueOf(a, argv[++i]);
     else if (a === '--dry-run') args.dryRun = true;
     else if (a === '--json') args.json = true;
     else if (a === '--preflight') args.preflight = true;
@@ -39,7 +40,7 @@ Usage:
 
   --preflight           Offline comparison only; never discovers or launches a session
   --config              Expected paths/digests/provenance JSON for --preflight
-  --session             Session id or transcript path to resume (default: the newest from this folder)
+  --session             Session id or transcript path to resume (default, in a terminal: the newest from this folder)
   --cwd                 Working directory for the launched session (default: the session's own)
   --model               Model to run at. Default for Codex: the one the session last used.
                          Required for Claude Code, whose log doesn't say which context
@@ -61,6 +62,12 @@ are worse than forcing the caller to decide.`);
 function readFacts(args, runtime) {
   const loadFacts = runtime.loadFacts || (() => require('../../../lib/session-facts.js'));
   const { findSession, readSessionFacts } = loadFacts();
+  // The newest session of a folder is often the one an agent there is in the
+  // middle of. A person can see which one it is, so only a person gets it.
+  const person = runtime.isTTY ?? process.stdin.isTTY;
+  if (!args.sessionRef && !args.dryRun && !person) {
+    throw new Error('Name the session with --session. Without a terminal, none is picked');
+  }
   const harnesses = args.harness ? [args.harness === 'claude' ? 'claude-code' : args.harness] : undefined;
   const found = findSession(args.sessionRef, args.cwd || process.cwd(), harnesses);
   if (!found) {
@@ -110,7 +117,7 @@ async function main(argv = process.argv.slice(2), runtime = {}) {
       // Codex resumes by id only. Claude Code finds a copied-in log by its path.
       sessionRef: launcher.harness === 'codex'
         ? facts.sessionId || args.sessionRef
-        : args.sessionRef || facts.file,
+        : args.sessionRef && !fs.existsSync(args.sessionRef) ? args.sessionRef : facts.file,
       cwd: args.cwd || facts.cwd,
       model,
       skipPermissions: args.skipPermissions,
@@ -129,9 +136,13 @@ async function main(argv = process.argv.slice(2), runtime = {}) {
   }
 
   if (!args.json) stderr(`sesh-falcon: ${built.command}  (in ${built.cwd})`);
-  const execSync = runtime.execSync || require('child_process').execSync;
-  execSync(built.command, { cwd: built.cwd, stdio: 'inherit' });
-  return 0;
+  if (!fs.existsSync(built.cwd) || !fs.statSync(built.cwd).isDirectory()) {
+    throw new Error(`No such folder: ${built.cwd}`);
+  }
+  const run = runtime.runProgram || require('../../../lib/run-program.js').runProgram;
+  const { status, error } = run(built.program, built.args, { cwd: built.cwd, stdio: 'inherit' });
+  if (error) throw error;
+  return status === null ? 1 : status;
 }
 
 if (require.main === module) {

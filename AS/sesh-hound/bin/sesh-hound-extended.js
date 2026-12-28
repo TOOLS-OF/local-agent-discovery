@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-const fs = require('fs'), path = require('path'), os = require('os'), {execSync} = require('child_process');
+const fs = require('fs'), path = require('path'), os = require('os'), {execFileSync} = require('child_process');
+const findSqlite = require('./find-sqlite.js');
 const HOME = os.homedir();
 const args = process.argv.slice(2);
 const jsonOut = args.includes('--json');
@@ -124,7 +125,7 @@ async function discoverByTitle() {
     const dbPath = path.join(HOME, '.codex', 'sqlite', 'codex-dev.db');
     if (fs.existsSync(dbPath)) {
       const q = `SELECT thread_id, display_title FROM local_thread_catalog WHERE display_title LIKE '%${queryArg.replace(/'/g, "''")}%';`;
-      const res = execSync(`sqlite3 "${dbPath}" "${q}"`, {encoding: 'utf8', maxBuffer: 10 * 1024 * 1024});
+      const res = execFileSync(findSqlite() || 'sqlite3', [dbPath], {input: q, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024});
       for (const line of res.split('\n').filter(l => l.trim())) {
         const [sid, ...titleParts] = line.split('|');
         const title = titleParts.join('|');

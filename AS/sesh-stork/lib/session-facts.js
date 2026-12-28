@@ -1,11 +1,28 @@
 // What a session file says about itself: which agent wrote it, its id, the
 // folder it worked in and the model it last used. A command that can read
-// these doesn't have to ask for them.
+// these doesn't have to ask for them. The file can come from anywhere, so each
+// value is taken only in the form it should have, and otherwise left out.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isModel } = require('./run-program.js');
 
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
+const idIn = (name) => name.match(UUID)?.[0].toLowerCase();
+
+const asId = (id) =>
+  typeof id === 'string' && id.length === 36 && UUID.test(id) ? id : null;
+
+// A full path. Two separators in front name another computer on Windows, and
+// only looking at such a path already signs in there.
+const asFolder = (folder) => {
+  if (typeof folder !== 'string') return null;
+  // Codex writes C:\\work as \\\\?\\C:\\work on Windows.
+  const short = folder.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '');
+  return /^(?:[A-Za-z]:[\\/]|\/(?![\\/]))/.test(short) && !/\p{Cc}/u.test(short)
+    ? short
+    : null;
+};
 
 // Runs through the lines of a file of any size. `each` returns true to stop.
 function eachLine(file, each) {
@@ -42,13 +59,13 @@ function take(facts, record) {
   if (!record) return false;
   if (record.type === 'session_meta') {
     facts.harness = 'codex';
-    facts.sessionId ||= record.payload?.id;
-    facts.cwd ||= record.payload?.cwd;
+    facts.sessionId ||= asId(record.payload?.id);
+    facts.cwd ||= asFolder(record.payload?.cwd);
   } else if (record.sessionId) {
     facts.harness ||= 'claude-code';
     if (facts.harness === 'claude-code') {
-      facts.sessionId ||= record.sessionId;
-      facts.cwd ||= record.cwd;
+      facts.sessionId ||= asId(record.sessionId);
+      facts.cwd ||= asFolder(record.cwd);
     }
   }
   return Boolean(facts.sessionId && facts.cwd);
@@ -73,7 +90,8 @@ function readSessionFacts(file, { model = false } = {}) {
         record?.type === 'turn_context'
           ? record.payload?.model
           : record?.type === 'assistant' && record.message?.model;
-      if (used && used !== '<synthetic>') facts.model = used;
+      if (used && used !== '<synthetic>')
+        facts.model = isModel(used) ? used : null;
     }
     return false;
   });
@@ -135,15 +153,23 @@ function* sessionsFrom(folder, harnesses = Object.keys(roots)) {
   }
 }
 
-// The session that was named by file or id, or the newest from the folder.
+// The session that was named by file or whole id, or the newest from the folder
+// when none was named.
 function findSession(named, folder, harnesses = Object.keys(roots)) {
-  if (named && fs.existsSync(named))
+  if (named === '') throw new Error('The name of the session is empty');
+  if (named && fs.existsSync(named) && fs.statSync(named).isFile())
     return readSessionFacts(path.resolve(named));
   if (named) {
-    const file = harnesses
+    const id = asId(named)?.toLowerCase();
+    if (!id) return null;
+    const found = harnesses
       .flatMap((harness) => files(roots[harness]()))
-      .find((one) => path.basename(one).includes(named));
-    return file ? readSessionFacts(file) : null;
+      .filter((one) => idIn(path.basename(one)) === id);
+    if (found.length > 1)
+      throw new Error(
+        `More than one session has the id ${id}. Name the file:\n${found.map((one) => `  ${one}`).join('\n')}`,
+      );
+    return found.length ? readSessionFacts(found[0]) : null;
   }
   return sessionsFrom(folder, harnesses).next().value || null;
 }
