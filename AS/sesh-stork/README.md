@@ -56,7 +56,9 @@ concept, one concrete class per target harness.
 - **`deliver(sessionFile, cwd, sessionId)`** — creates that directory if
   needed, copies the session file in as `<sessionId>.jsonl`. Refuses to run
   if source and destination resolve to the same file (a no-op copy-onto-self
-  is a footgun, not a delivery).
+  is a footgun, not a delivery). Never replaces a session that is already
+  there: if the file exists with other content, it stops, names both files and
+  changes nothing. The same bytes count as delivered.
 - **`verifyBoot(sessionId, cwd)`** — actually launches
   `claude --resume <id> -p "..."` with a unique probe token and checks the
   probe comes back, from the real target `cwd`. Existence of the file on

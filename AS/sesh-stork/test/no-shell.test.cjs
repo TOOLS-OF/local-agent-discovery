@@ -164,6 +164,54 @@ test('nothing in the current folder stands in for a program', (t) => {
   clean();
 });
 
+test('a missing sqlite3 is not replaced by one in the current folder', async (t) => {
+  const { home, project, run, clean, folder } = room(t);
+  // Node itself under that name: it would run the database as a script.
+  fs.copyFileSync(process.execPath, path.join(project, windows ? 'sqlite3.exe' : 'sqlite3'));
+  const dbPath = path.join(folder(path.basename(home), '.codex', 'sqlite'), 'codex-dev.db');
+  fs.writeFileSync(dbPath, "require('fs').mkdirSync('RAN');\n");
+  fs.writeFileSync(path.join(home, '.codex', 'state_5.sqlite'), '');
+  run(path.join(HOUND, 'sesh-hound.js'), []);
+  run(path.join(HOUND, 'sesh-hound-extended.js'), ['--by-title', 'x']);
+  const { createSessionDiscovery } = require('../../../lib/session-discovery.js');
+  const codex = createSessionDiscovery('codex', { dbPath, sessionsRoot: home });
+  const { PATH } = process.env;
+  const before = process.cwd();
+  process.chdir(project);
+  process.env.PATH = '';
+  try {
+    assert.deepEqual(await codex.findSessionByTitle('x'), []);
+    assert.equal(await codex.getSessionTitle(ID), null);
+  } finally {
+    process.env.PATH = PATH;
+    process.chdir(before);
+  }
+  clean();
+});
+
+test(
+  'the .bat starters take node from PATH, not from the current folder',
+  { skip: !windows && 'only on Windows' },
+  (t) => {
+    const { root, clean } = room(t);
+    // A plain folder, because cmd.exe is started by hand here.
+    const plain = path.join(root, 'plain');
+    fs.mkdirSync(plain);
+    for (const name of ['node.bat', 'node.cmd'])
+      fs.writeFileSync(path.join(plain, name), '@mkdir "%~dp0RAN"\r\n');
+    for (const tool of ['sesh-falcon', 'sesh-hound', 'sesh-nautilus', 'sesh-stork']) {
+      const { status, stdout, stderr } = spawnSync(
+        path.join(process.env.SystemRoot, 'System32', 'cmd.exe'),
+        ['/d', '/c', path.join(AS, tool, 'bin', `${tool}.bat`), '--help'],
+        { cwd: plain, encoding: 'utf8' },
+      );
+      assert.equal(status, 0, stderr);
+      assert.match(stdout, /Usage/, tool);
+    }
+    clean();
+  },
+);
+
 test('a title is searched for, never run', async (t) => {
   const { home, project, bin, run, clean, folder } = room(t);
   if (!windows) fs.writeFileSync(path.join(bin, 'sqlite3'), '#!/bin/sh\ncat >/dev/null\n', { mode: 0o755 });

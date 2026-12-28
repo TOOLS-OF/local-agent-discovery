@@ -37,6 +37,11 @@ agent it came from:
 That is real output from two made-up sessions. The same install also provides
 `sesh-stork`. To remove both, run `npm uninstall -g local-agent-discovery`.
 
+On Windows, start these in PowerShell when you're in a folder you don't trust.
+Command Prompt looks for programs in the current folder before anywhere else, so
+a file called `node` in that folder would run instead of Node.js. That's true of
+every command that npm installs.
+
 ## All the tools
 
 Each implementation lives below `AS/<tool-name>/`. Discovery commands remain
