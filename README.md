@@ -75,6 +75,10 @@ The deterministic preparation commands do not import or launch agents. See the
 operations and gaps, and [CONTRIBUTING.md](CONTRIBUTING.md) for isolated package
 validation, review and promotion policy.
 
+A design for archiving sessions, searching the archives and restoring from them
+is under review in [docs/session-archive/DESIGN.md](docs/session-archive/DESIGN.md).
+No archive tool exists yet.
+
 `sesh-bloodhound`, `agent-relocator` and the `inspect`, `plan` and `project`
 commands of `sesh-nautilus` need the `@tools-of/sesh-evidence` package from
 this repository. It isn't on npm yet, so installing one of their folders alone
