@@ -62,7 +62,7 @@ Markdown file with:
 
 ## Real-world use: login-dance archaeology
 
-This tool was built to surface login-dance attempt history from rabbit-0's session (e4044d15-130d-4593-9ad8-d37a48525f5f.jsonl):
+This tool was built to surface login-dance attempt history from one earlier session:
 - Extracted 868 dialogue turns across 2026-09-18 to 2026-09-30
 - Confirmed multiple Remote Control disconnect/reconnect patterns
 - Verified login-dance history is discoverable via grep on output
