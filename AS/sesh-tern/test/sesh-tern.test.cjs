@@ -12,6 +12,7 @@ const { findSession } = require('../lib/find.cjs');
 const { findCodex } = require('../lib/start.cjs');
 const { makeCopy, readSession } = require('../lib/copy.cjs');
 const { startRelay } = require('../lib/relay.cjs');
+const { ready } = require('../../model-hound/lib/chat.cjs');
 
 const TERN = path.join(__dirname, '../bin/sesh-tern.cjs');
 const OLD = '0199a213-81a0-7800-8aa0-bbab2a035a53';
@@ -178,7 +179,6 @@ test('with no options it forks the newest session from this folder', (t) =>
     assert.equal(cwd, work);
     for (const setting of [
       'model="made-up-8b"',
-      `model_providers.sesh-tern.base_url="${url}/v1"`,
       'model_context_window=32768',
       'sandbox_mode="workspace-write"',
     ])
@@ -360,22 +360,70 @@ function strict(heard = []) {
 const baseUrl = ({ args }) =>
   JSON.parse(args.find((one) => /\.base_url=/.test(one)).split('base_url=')[1]);
 
-test('a relay is used only where late instructions are refused', async (t) => {
+test('Codex always goes through the relay', async (t) => {
   const { home, work, given, tern } = rooms(t);
   place(home, OLD, everything(), { cwd: work });
-  await using(server(), async ({ url }) => {
-    await tern('--endpoint', url);
-    assert.equal(baseUrl(given()), `${url}/v1`);
-  });
-  await using(strict(), async ({ url }) => {
-    const { output } = await tern('--endpoint', url);
-    assert.match(output, /refuses instructions after the start/);
-    const base = baseUrl(given());
-    assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}\/v1$/);
-    assert.notEqual(new URL(base).port, new URL(url).port);
-    // It ends with Codex.
-    await assert.rejects(fetch(`${base}/models`));
-  });
+  for (const [routes, late] of [
+    [server(), false],
+    [strict(), true],
+  ])
+    await using(routes, async ({ url }) => {
+      const { output } = await tern('--endpoint', url);
+      assert.equal(/refuses instructions/.test(output), late);
+      assert.match(
+        baseUrl(given()),
+        /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{36}\/v1$/,
+      );
+      assert.ok(!baseUrl(given()).startsWith(url));
+      // It ends with Codex.
+      await assert.rejects(fetch(`${baseUrl(given())}/models`));
+    });
+});
+
+test('nothing reaches the server once the model is unloaded', () => {
+  const key = 'made-up/nine';
+  const warm = (id) =>
+    fake.studioModel(key, {
+      loaded_instances: [{ id, config: { context_length: 32768 } }],
+    });
+  const models = [warm('nine:1')];
+  const { '/v1/responses': respond } = server();
+  return using(
+    fake.studio(models, { '/v1/responses': respond }),
+    async ({ url, asked }) => {
+      const target = { url, model: 'nine:1', key, kind: 'LM Studio' };
+      const relay = await startRelay(url, {
+        look: () => ready(target),
+        settles: false,
+      });
+      const post = () =>
+        fetch(`${relay.url}/v1/responses`, {
+          method: 'POST',
+          body: JSON.stringify({ model: 'nine:1', input: [] }),
+        });
+      const got = () =>
+        asked
+          .filter(({ path: at }) => at === '/v1/responses')
+          .map(({ body }) => body.model);
+      try {
+        assert.equal((await post()).status, 200);
+        // Loaded again under another name since.
+        models[0] = warm('nine:2');
+        assert.equal((await post()).status, 200);
+        assert.deepEqual(got(), ['nine:1', 'nine:2']);
+        models[0] = fake.studioModel(key);
+        const refused = await post();
+        assert.equal(refused.status, 400);
+        assert.match(
+          (await refused.json()).error.message,
+          /isn't loaded any more/,
+        );
+        assert.equal(got().length, 2);
+      } finally {
+        relay.stop();
+      }
+    },
+  );
 });
 
 test('late instructions get through the relay, whoever added them', async () => {

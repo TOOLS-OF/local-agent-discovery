@@ -1,7 +1,12 @@
-// Stands between Codex and the model server for as long as Codex runs, and
-// changes one thing on the way: instructions that come after the start.
+// Stands between Codex and the model server for as long as Codex runs.
 //
-// Codex sends those as messages from a "developer": its own texts about
+// Before every request to the model it looks whether the model is still
+// loaded, because LM Studio and Ollama unload a model that nobody uses and load
+// it again when something is sent. When it's gone, Codex gets the reason and
+// the server gets nothing.
+//
+// Where the model's template needs it, the relay also changes instructions that
+// come after the start. Codex sends those as messages from a "developer": its own texts about
 // permissions, and what a person's hooks add. Which ones differs by version
 // and settings. Some chat templates, Qwen 3.5's among them, then refuse the
 // whole request.
@@ -38,16 +43,21 @@ function settle(body) {
   return { ...body, input };
 }
 
-function rewrite(bytes) {
+// model: the name the model goes by now, when that's known.
+function rewrite(bytes, { model, settles }) {
   try {
-    return Buffer.from(JSON.stringify(settle(JSON.parse(bytes))));
+    const body = JSON.parse(bytes);
+    const named = model ? { ...body, model } : body;
+    return Buffer.from(JSON.stringify(settles ? settle(named) : named));
   } catch {
     return bytes; // Not something this knows, so it goes on as it came.
   }
 }
 
 // Only this machine can reach it, and only at an address with a secret in it.
-function startRelay(server) {
+// look: gives the model's name now, and throws when nothing may be sent. settles: whether instructions that
+// come late are changed.
+function startRelay(server, { look = async () => {}, settles = true } = {}) {
   const secret = `/${crypto.randomUUID()}`;
   const client = server.startsWith('https:') ? https : http;
   const relay = http.createServer((request, response) => {
@@ -58,12 +68,20 @@ function startRelay(server) {
     const path = request.url.slice(secret.length);
     const parts = [];
     request.on('data', (part) => parts.push(part));
-    request.on('end', () => {
+    request.on('end', async () => {
+      const asks = request.method === 'POST' && /\/responses(\?|$)/.test(path);
+      let model;
+      try {
+        if (asks) model = await look();
+      } catch (error) {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        return response.end(
+          JSON.stringify({ error: { message: error.message } }),
+        );
+      }
+      if (response.destroyed) return undefined;
       const given = Buffer.concat(parts);
-      const bytes =
-        request.method === 'POST' && /\/responses(\?|$)/.test(path)
-          ? rewrite(given)
-          : given;
+      const bytes = asks ? rewrite(given, { model, settles }) : given;
       const {
         host: _host,
         connection: _connection,
@@ -90,6 +108,7 @@ function startRelay(server) {
       // When Codex gives up, the model must stop writing too.
       response.on('close', () => onward.destroy());
       onward.end(bytes);
+      return undefined;
     });
   });
   return new Promise((resolve, reject) => {

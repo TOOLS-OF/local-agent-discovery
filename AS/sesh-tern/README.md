@@ -50,8 +50,13 @@ with OpenAI's service, and not well.
   after the start of a conversation: its own, and whatever a hook of yours says.
   Qwen 3.5's template refuses the whole request then, and Codex only says that
   it's reconnecting. A third small request shows whether that happens. If so,
-  Codex's requests go through a relay in this program, which passes such instructions on as
-  the user's words. It listens on this machine only, for as long as Codex runs.
+  the relay below passes such instructions on as the user's words.
+- **It never lets Codex load a model.** LM Studio and Ollama unload a model that
+  nobody uses, and load it again when they're sent something. So Codex's requests
+  go through a relay in this program. Right before each one it asks the server
+  whether the model is still loaded, and if not, Codex gets the reason and the
+  server gets nothing. The relay listens on this machine only, for as long as
+  Codex runs.
 - **It sets the size of the window** from what the server says, so that Codex
   summarises in time.
 

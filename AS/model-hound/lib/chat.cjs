@@ -398,4 +398,4 @@ async function askToLoad({ url, model, key, kind, context }, timeout, signal) {
   return model;
 }
 
-module.exports = { createChat, ready, split };
+module.exports = { SAYS, createChat, ready, split };

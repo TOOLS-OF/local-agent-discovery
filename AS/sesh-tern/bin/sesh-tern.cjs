@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { choose } = require('../../model-hound/lib/index.cjs');
-const { ready } = require('../../model-hound/lib/chat.cjs');
+const { SAYS, ready } = require('../../model-hound/lib/chat.cjs');
 const {
   describeLoad,
   describeNothing,
@@ -225,8 +225,15 @@ async function main(args) {
   const file = putCopy(copy.lines, copyId, home);
   let relay;
   try {
-    if (!laterInstructions) relay = await startRelay(target.url);
-    const [command, ...rest] = commandFor(relay?.url);
+    // Codex doesn't look whether the model is still loaded, so the relay does.
+    // From here on nothing is loaded, also when loading was allowed before.
+    relay = await startRelay(target.url, {
+      look: SAYS.has(target.kind)
+        ? () => ready({ ...target, model, mayLoad: false, nearby: null })
+        : undefined,
+      settles: !laterInstructions,
+    });
+    const [command, ...rest] = commandFor(relay.url);
     process.exitCode = await run(command, rest, { cwd: folder });
   } finally {
     relay?.stop();
