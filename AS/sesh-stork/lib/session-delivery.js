@@ -83,7 +83,7 @@ class ClaudeSessionDelivery extends SessionDelivery {
       if (!sameBytes(sessionFile, destFile)) {
         throw new Error(
           `a different session is already at ${destFile}. Left it as it is, and did not deliver ${sessionFile}. ` +
-          'Use another --session-id or --cwd, or move the existing file away first'
+          'Name another folder with --cwd, or move the existing file away first'
         );
       }
     }

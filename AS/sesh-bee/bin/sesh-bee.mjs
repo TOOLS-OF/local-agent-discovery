@@ -40,11 +40,20 @@ async function slurpTurns(jsonlPath, options = {}) {
   return turns;
 }
 
-function extractTurn(record) {
+// Claude Code keeps what was said in message.content, as text or as a list of
+// parts. Only the text parts are dialogue.
+function textOf(record) {
+  const content = record.message?.content ?? record.content;
+  if (!Array.isArray(content)) return content;
+  return content.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+}
+
+function extractTurn(original) {
   // Skip non-dialogue records
-  if (!record.type || record.type === 'tool-use' || record.type === 'tool-result') {
+  if (!original.type || original.type === 'tool-use' || original.type === 'tool-result') {
     return null;
   }
+  const record = { ...original, content: textOf(original), model: original.model || original.message?.model };
 
   // Extract user messages
   if (record.type === 'user-message' || record.type === 'user' || !record.type.startsWith('assistant')) {
@@ -153,4 +162,7 @@ async function main() {
   console.log(`Last turn: ${turns[turns.length-1]?.speaker} at ${turns[turns.length-1]?.timestamp}`);
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(`sesh-bee error: ${error.message}`);
+  process.exitCode = 1;
+});
