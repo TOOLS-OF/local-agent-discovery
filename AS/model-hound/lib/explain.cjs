@@ -27,6 +27,7 @@ const describeServer = (server) =>
     ...(server.locked ? ['  It wants a key before it says anything.'] : []),
     ...(!server.locked && !server.models.length ? ['  It has no models.'] : []),
     ...server.models.map((model) => describeModel({ ...model, server })),
+    ...(server.unread ? [`  And ${server.unread} more, not read.`] : []),
   ].join('\n');
 
 const describePick = ({ best, why }) =>

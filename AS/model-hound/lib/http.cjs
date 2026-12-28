@@ -65,4 +65,19 @@ function request(address, { body, timeout = 1500, signal } = {}) {
   });
 }
 
-module.exports = { request };
+// Does the work for each item, a few at a time. The results keep their order.
+async function inTurns(items, atOnce, work) {
+  const results = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: atOnce }, async () => {
+      while (next < items.length) {
+        const at = next++;
+        results[at] = await work(items[at]);
+      }
+    }),
+  );
+  return results;
+}
+
+module.exports = { inTurns, request };

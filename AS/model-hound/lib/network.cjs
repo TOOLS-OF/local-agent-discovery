@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
+const { inTurns } = require('./http.cjs');
 const { identify } = require('./identify.cjs');
 const { KNOWN } = require('./ports.cjs');
 const { run } = require('./run.cjs');
@@ -161,17 +162,6 @@ const answers = (host, port, timeout) =>
     socket.on('connect', () => end(true));
     socket.on('error', () => end(false));
   });
-
-async function inTurns(items, atOnce, work) {
-  const queue = [...items];
-  const results = [];
-  await Promise.all(
-    Array.from({ length: atOnce }, async () => {
-      while (queue.length) results.push(await work(queue.shift()));
-    }),
-  );
-  return results;
-}
 
 // Asks the usual ports of every address nearby for a list of models.
 async function look(network, { ports, timeout = 1500, atOnce = 256 } = {}) {

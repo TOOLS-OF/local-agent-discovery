@@ -144,6 +144,8 @@ function targetOf(best, need) {
     model: id,
     key,
     loaded,
+    // Whoever named the model or allowed loading may have it loaded.
+    mayLoad: Boolean(need.load || need.named),
     ...(server.network && {
       nearby: {
         network: server.network.id,
