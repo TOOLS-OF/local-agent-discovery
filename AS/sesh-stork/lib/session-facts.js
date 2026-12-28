@@ -174,4 +174,4 @@ function findSession(named, folder, harnesses = Object.keys(roots)) {
   return sessionsFrom(folder, harnesses).next().value || null;
 }
 
-module.exports = { eachLine, findSession, readSessionFacts, sessionsFrom };
+module.exports = { asFolder, asId, eachLine, findSession, readSessionFacts, sessionsFrom };
