@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { after, test } = require('node:test');
@@ -22,7 +23,7 @@ const { showable } = require('../lib/explain.cjs');
 const { addressesOn, isPrivate, tidyMac } = require('../lib/network.cjs');
 const { untilFrom } = require('../lib/nearby.cjs');
 const { forget, isTrusted, trust } = require('../lib/trust.cjs');
-const { isHere } = require('../lib/allowed.cjs');
+const { allowed, isHere } = require('../lib/allowed.cjs');
 const network = require('../lib/network.cjs');
 
 const { isOn } = network;
@@ -978,8 +979,12 @@ function around(t, seen) {
   const real = { ...network };
   Object.assign(network, {
     networks: async () => [seen.network],
-    neighbours: async () => new Map([[seen.host, seen.mac]]),
-    answers: async () => true,
+    // A system goes on naming the old machine until the new one is reached.
+    neighbours: async () => new Map([[seen.host, seen.noted || seen.mac]]),
+    answers: async () => {
+      seen.noted = null;
+      return !seen.off && (seen.end || seen.network.address);
+    },
   });
   t.after(() => {
     Object.assign(network, real);
@@ -997,7 +1002,12 @@ async function away(t, use) {
     own.address,
   );
   const seen = {
-    network: { id: 'home', range: `${own.address}/24`, routerMac: 'aa' },
+    network: {
+      id: 'home',
+      address: own.address,
+      range: `${own.address}/24`,
+      routerMac: 'aa',
+    },
     host: own.address,
     mac: 'cc',
   };
@@ -1053,6 +1063,71 @@ test('trust is looked up before every message', { skip }, (t) =>
     await assert.rejects(ask(say), /isn't trusted now/);
     assert.equal(sent(), 2);
   }),
+);
+
+test('an old note of who has the address is no proof', { skip }, (t) =>
+  away(t, async ({ target, place, seen, sent }) => {
+    trust(place, seen.network);
+    const other = { ...target, kind: 'unknown' };
+    const ask = createChat(other);
+    await ask(say);
+    const before = sent();
+    Object.assign(seen, { mac: 'dd', noted: 'cc' });
+    await assert.rejects(ask(say), /isn't trusted now/);
+    Object.assign(seen, { mac: 'cc', off: true });
+    await assert.rejects(ask(say), /can't be reached now/);
+    assert.equal(sent(), before);
+  }),
+);
+
+test(
+  'a VPN that takes over the address is not the machine nearby',
+  { skip },
+  (t) =>
+    away(t, async ({ target, place, seen, sent }) => {
+      trust(place, seen.network);
+      const ask = createChat(target);
+      await ask(say);
+      // The note of the machine nearby stays, and the connection goes elsewhere.
+      seen.end = '10.9.0.2';
+      await assert.rejects(ask(say), /isn't trusted now/);
+      assert.equal(sent(), 1);
+    }),
+);
+
+test(
+  'trust for one job that was taken back is not picked up again',
+  { skip },
+  (t) =>
+    away(t, async ({ target: { url }, place, seen }) => {
+      trust(place, seen.network, { once: true });
+      const job = {};
+      const useTrust = await allowed(url, { job });
+      forget(() => true);
+      useTrust();
+      await assert.rejects(allowed(url, { job }), /isn't trusted now/);
+    }),
+);
+
+test(
+  'a message goes to the address itself, whatever Node uses for others',
+  { skip },
+  (t) =>
+    away(t, async ({ target, place, seen, sent }) => {
+      trust(place, seen.network);
+      const usual = http.globalAgent;
+      // As Node does when it's told to use a proxy.
+      http.globalAgent = new http.Agent();
+      http.globalAgent.createConnection = () => {
+        throw new Error('went through the proxy');
+      };
+      try {
+        await createChat(target)(say);
+      } finally {
+        http.globalAgent = usual;
+      }
+      assert.equal(sent(), 1);
+    }),
 );
 
 test('trust for one job holds for one conversation', { skip }, (t) =>

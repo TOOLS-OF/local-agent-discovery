@@ -164,6 +164,7 @@ function addressesOn({ address, range }) {
   return all;
 }
 
+// Gives this machine's own address on the connection, or false.
 const answers = (host, port, timeout) =>
   new Promise((resolve) => {
     const socket = net.connect({ host, port });
@@ -172,7 +173,7 @@ const answers = (host, port, timeout) =>
       resolve(open);
     };
     socket.setTimeout(timeout, () => end(false));
-    socket.on('connect', () => end(true));
+    socket.on('connect', () => end(socket.localAddress));
     socket.on('error', () => end(false));
   });
 

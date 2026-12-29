@@ -24,11 +24,22 @@ function baseOf(address) {
 // The network a server is on and its hardware address, as they are now.
 async function find(host, port) {
   network.forgetNeighbours();
-  const on = (await network.networks()).find((one) => network.isOn(one, host));
+  const near = (await network.networks()).filter((one) =>
+    network.isOn(one, host),
+  );
+  if (!near.length) return null;
+  // Reached first and looked up after that. What's noted of a machine that
+  // nobody talked to for a while can be out of date.
+  const end = await network.answers(host, port, 5000);
+  if (!end)
+    throw new Error(
+      `${host}:${port} can't be reached now, so nothing was sent. The computer may be off or asleep`,
+    );
+  // A VPN can take over the addresses of this network. The connection leaves
+  // through it then, and the old note still names the machine nearby.
+  const on = near.find((one) => one.address === end);
   if (!on) return null;
-  // Any attempt to reach a machine makes this one note its hardware address.
-  if (!(await network.neighbours()).has(host))
-    await network.answers(host, port, 5000);
+  network.forgetNeighbours();
   const mac = (await network.neighbours(host)).get(host) || null;
   return { on, server: { host, port, mac } };
 }
@@ -54,8 +65,8 @@ async function allowed(address, { endpoint, job = {} } = {}) {
     );
   return () => {
     if (!entry.once) return;
-    job.trust = entry;
-    useUp(found.server, found.on);
+    // Nothing left to use up: it was forgotten, or another job took it.
+    if (useUp(found.server, found.on).length) job.trust = entry;
   };
 }
 

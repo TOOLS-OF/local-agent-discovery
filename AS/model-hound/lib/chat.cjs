@@ -34,7 +34,13 @@ function stream(address, body, onEvent, patience) {
     let timer;
     const call = client.request(
       url,
-      { method: 'POST', headers: { 'content-type': 'application/json' } },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        // Straight to the address that was checked, never through a proxy
+        // that Node was told to use.
+        agent: false,
+      },
       (response) => {
         response.setEncoding('utf8');
         let rest = '';

@@ -79,6 +79,10 @@ no way for them to announce themselves, so it has to go and look.
 It's tied to the network, the server machine's hardware address and the port.
 All three are looked up again before every message, so trust that ran out or was
 taken back ends a conversation too. Trust for one job lasts for one conversation.
+`forget` doesn't end a conversation that has used up its trust for one job already.
+Closing the program does.
+Only on a computer that answers such questions slowly can the hardware address be
+up to ten minutes old, as "Tried on" says.
 When the router gives the desktop a new address, trust holds. On another
 network, for another machine at the same address or on another port, it doesn't.
 
