@@ -262,19 +262,22 @@ test('a short id that fits two sessions is refused', (t) => {
 
 test('Codex is never looked for in the current folder', (t) => {
   const { work } = rooms(t);
-  const [path_, cwd] = [process.env.PATH, process.cwd()];
-  t.after(() => {
-    process.env.PATH = path_;
-    process.chdir(cwd);
-  });
+  const [before, cwd] = [process.env.PATH, process.cwd()];
   for (const name of ['codex', 'codex.exe', 'codex.cmd'])
     fs.writeFileSync(path.join(work, name), '');
-  process.chdir(work);
-  process.env.PATH = ['.', '', 'bin'].join(path.delimiter);
-  assert.throws(() => findCodex(), /isn't installed here/);
-  process.env.PATH = work;
-  if (process.platform !== 'win32')
-    assert.deepEqual(findCodex(), [path.join(work, 'codex')]);
+  // Windows can't remove a folder that a program is still in, so this goes
+  // back before the test is tidied up.
+  try {
+    process.chdir(work);
+    process.env.PATH = ['.', '', 'bin'].join(path.delimiter);
+    assert.throws(() => findCodex(), /isn't installed here/);
+    process.env.PATH = work;
+    const name = process.platform === 'win32' ? 'codex.exe' : 'codex';
+    assert.deepEqual(findCodex(), [path.join(work, name)]);
+  } finally {
+    process.env.PATH = before;
+    process.chdir(cwd);
+  }
 });
 
 test('a dry run starts nothing and sends nothing', (t) =>
