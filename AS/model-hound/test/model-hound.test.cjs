@@ -21,7 +21,11 @@ const { pick } = require('../lib/pick.cjs');
 const { showable } = require('../lib/explain.cjs');
 const { addressesOn, isPrivate, tidyMac } = require('../lib/network.cjs');
 const { untilFrom } = require('../lib/nearby.cjs');
-const { isTrusted, trust } = require('../lib/trust.cjs');
+const { forget, isTrusted, trust } = require('../lib/trust.cjs');
+const { isHere } = require('../lib/allowed.cjs');
+const network = require('../lib/network.cjs');
+
+const { isOn } = network;
 const { fromLsof, fromNetstat, fromProc } = require('../lib/ports.cjs');
 const { rememberSpeed } = require('../lib/speed.cjs');
 const system = require('../lib/run.cjs');
@@ -967,4 +971,129 @@ test('half an answer never leads to a second load', () => {
     }
     assert.equal(chatted(asked), 0);
   });
+});
+
+// Stands in for the network around this machine. What's on it can change.
+function around(t, seen) {
+  const real = { ...network };
+  Object.assign(network, {
+    networks: async () => [seen.network],
+    neighbours: async () => new Map([[seen.host, seen.mac]]),
+    answers: async () => true,
+  });
+  t.after(() => {
+    Object.assign(network, real);
+    forget(() => true);
+  });
+}
+// A server that anything on this machine's own network address reaches.
+const [own] = Object.values(os.networkInterfaces())
+  .flat()
+  .filter((one) => one.family === 'IPv4' && !one.internal);
+const say = [{ role: 'user', content: 'Hi' }];
+async function away(t, use) {
+  const server = await fake.serve(
+    fake.studio([warmModel()], { '/v1/chat/completions': answered }),
+    own.address,
+  );
+  const seen = {
+    network: { id: 'home', range: `${own.address}/24`, routerMac: 'aa' },
+    host: own.address,
+    mac: 'cc',
+  };
+  around(t, seen);
+  const target = {
+    url: server.url,
+    model: 'one:1',
+    key: 'made-up/one',
+    kind: 'LM Studio',
+    loaded: true,
+  };
+  const place = { host: own.address, port: server.port, mac: 'cc', kind: 'x' };
+  const sent = () =>
+    server.asked.filter(({ path: at }) => /chat/.test(at)).length;
+  try {
+    await use({ target, place, seen, sent, asked: server.asked });
+  } finally {
+    await server.stop();
+  }
+}
+const skip = !own && 'this machine is on no network';
+
+test('a target on the network is no proof of trust', { skip }, (t) =>
+  away(t, async ({ target, place, asked }) => {
+    for (const nearby of [undefined, { ...place, network: 'home' }]) {
+      const given = { ...target, nearby, mayLoad: true };
+      await assert.rejects(createChat(given)(say), /isn't trusted now/);
+      await assert.rejects(ready(given), /isn't trusted now/);
+    }
+    assert.equal(asked.length, 0, 'not even asked for its models');
+  }),
+);
+
+test('trust is looked up before every message', { skip }, (t) =>
+  away(t, async ({ target, place, seen, sent }) => {
+    trust(place, seen.network);
+    const ask = createChat(target);
+    await ask(say);
+    // Another machine took over the address.
+    seen.mac = 'dd';
+    await assert.rejects(ask(say), /isn't trusted now/);
+    seen.mac = 'cc';
+    await ask(say);
+    // Another network with the same addresses.
+    const { network: home_ } = seen;
+    seen.network = { ...home_, id: 'cafe' };
+    await assert.rejects(ask(say), /isn't trusted now/);
+    seen.network = home_;
+    // Taken back in the middle of a conversation.
+    forget(() => true);
+    await assert.rejects(ask(say), /isn't trusted now/);
+    trust(place, seen.network, { until: new Date(Date.now() - 1) });
+    await assert.rejects(ask(say), /isn't trusted now/);
+    assert.equal(sent(), 2);
+  }),
+);
+
+test('trust for one job holds for one conversation', { skip }, (t) =>
+  away(t, async ({ target, place, seen, sent }) => {
+    trust(place, seen.network, { once: true });
+    const job = {};
+    await ready(target, { job });
+    const ask = createChat(target, { job });
+    await ask(say);
+    await ask(say);
+    seen.mac = 'dd';
+    await assert.rejects(ask(say), /isn't trusted now/);
+    seen.mac = 'cc';
+    await assert.rejects(createChat(target)(say), /isn't trusted now/);
+    assert.equal(sent(), 2);
+  }),
+);
+
+test('an address that a person types counts for that address', { skip }, (t) =>
+  away(t, async ({ target, sent }) => {
+    const { url } = target;
+    await createChat(target, { endpoint: `${url}/v1/` })(say);
+    await createChat(target, { endpoint: new URL(url).host })(say);
+    await assert.rejects(
+      createChat(target, { endpoint: 'http://192.0.2.77:1234' })(say),
+      /isn't trusted now/,
+    );
+    assert.equal(sent(), 2);
+  }),
+);
+
+test('only this machine itself needs no trust', () => {
+  for (const host of ['127.0.0.1', '127.1.2.3', 'localhost', '[::1]'])
+    assert.ok(isHere(host), host);
+  for (const host of [
+    '127.example.com',
+    '10.0.0.1',
+    '[::ffff:a00:1]',
+    '0.0.0.0',
+  ])
+    assert.ok(!isHere(host), host);
+  assert.ok(isOn({ range: '10.0.0.0/16' }, '10.0.255.1'));
+  assert.ok(!isOn({ range: '10.0.0.0/16' }, '10.1.0.1'));
 });

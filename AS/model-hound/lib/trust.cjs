@@ -33,8 +33,12 @@ const alive = (entry, now = Date.now()) =>
 // Everything that's trusted now, on this network or another.
 const trusted = () => load().servers.filter((entry) => alive(entry));
 
-const isTrusted = (server, network) =>
-  trusted().some((entry) => same(entry, server, network));
+// The trust that holds for a server, or undefined. held: trust for one job that
+// the same job has used up already.
+const trustedAs = (server, network, held = []) =>
+  [...trusted(), ...held].find((entry) => same(entry, server, network));
+
+const isTrusted = (server, network) => Boolean(trustedAs(server, network));
 
 // how: { once: true }, { until: Date } or {} for good
 function trust(server, network, { once = false, until } = {}) {
@@ -81,5 +85,6 @@ module.exports = {
   setLook,
   trust,
   trusted,
+  trustedAs,
   useUp,
 };
