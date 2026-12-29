@@ -67,8 +67,9 @@ with [model-hound](../model-hound/README.md), or the one you name. Its address
 is printed first. Codex works in the folder you're in, or in the one you name
 with `--cwd`. When the session worked somewhere else, `sesh-tern` says so and
 stops, because a session file can name any folder. Without a terminal, Codex may
-write in that folder only, and not at all with `--read-only` or if the session itself was read-only. In
-a terminal without that option your own Codex settings hold.
+write in that folder only, and not at all with `--read-only` or if the session
+itself was read-only. In a terminal without that option your own Codex settings
+hold.
 
 Your session file is only read. Codex gets a copy, which is deleted when it
 ends. The fork stays among your Codex sessions, so you can resume it.
@@ -99,6 +100,8 @@ yourself.
   read-only, through the relay above. It wrote one paragraph where five lines
   were asked for, and nobody has checked what it said against the session. No
   coding job has been done through LM Studio. Ollama and vLLM were never tried.
+  The look before each request and the stop for another folder came later, and
+  have only run against a stand-in for Codex.
 - **Two errors that did no harm there.** In that run Codex printed
   `failed to refresh available models` twice, because it couldn't read LM
   Studio's list of models. The answer came anyway.
