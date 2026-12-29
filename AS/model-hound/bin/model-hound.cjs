@@ -121,20 +121,27 @@ async function main(argv) {
       ? await untrustedNearby({ person: person && !values.json })
       : { servers: [], unasked: [] };
   let speed;
+  const job = {};
   // Looking and picking load nothing. Only these two do.
   if (['time', 'load'].includes(command) && best) {
     console.error(describePick(choice));
     target.model = await ready(target, {
+      endpoint,
+      job,
       minutes,
       onLoad: (load) => console.error(describeLoad(load)),
       onWait: (load) => console.error(describeWait(load)),
     });
     target.loaded = true;
-    delete target.nearby;
   }
   if (command === 'time' && best) {
     console.error('Timing it on a short made-up text.');
-    const ask = createChat(target, { maxTokens: 100, patience: 180 });
+    const ask = createChat(target, {
+      maxTokens: 100,
+      patience: 180,
+      endpoint,
+      job,
+    });
     ({ speed } = await ask([
       {
         role: 'user',

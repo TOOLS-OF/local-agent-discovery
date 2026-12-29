@@ -9,7 +9,7 @@ const {
   rememberSpeed,
   rememberStart,
 } = require('./speed.cjs');
-const { useUp } = require('./trust.cjs');
+const { allowed } = require('./allowed.cjs');
 
 // Some servers leave a model's thinking inside its reply.
 function split(text) {
@@ -34,7 +34,13 @@ function stream(address, body, onEvent, patience) {
     let timer;
     const call = client.request(
       url,
-      { method: 'POST', headers: { 'content-type': 'application/json' } },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        // Straight to the address that was checked, never through a proxy
+        // that Node was told to use.
+        agent: false,
+      },
       (response) => {
         response.setEncoding('utf8');
         let rest = '';
@@ -94,21 +100,27 @@ function stream(address, body, onEvent, patience) {
 // Without a temperature the server's own setting counts. At 0, which looks like
 // the careful choice, gpt-oss was seen to repeat one thought without end.
 //
+// endpoint: the address, when a person typed it. Without that, a server on
+// another machine has to be trusted, now and before every message. job: see
+// allowed.cjs.
+//
 // target: { url, model, kind, context }. For Ollama and LM Studio the context
 // is asked for as well: they set it when they load a model, and Ollama gives
 // 4,096 tokens unless it's told otherwise.
 function createChat(
   target,
-  { maxTokens = 800, temperature, patience, onLoad } = {},
+  { maxTokens = 800, temperature, patience, onLoad, endpoint, job = {} } = {},
 ) {
   const { url, model, kind } = target;
   let known;
-  const look = () => ready(target, { onLoad });
+  const look = () => ready(target, { onLoad, endpoint, job });
   return async (messages, overrides = {}) => {
     // A server unloads models by itself after a while, and loads them again
     // when they're sent something. So it's asked before every message.
     known = known && !SAYS.has(kind) ? known : look();
     const id = await known;
+    // Loading can take longer than the trust lasts.
+    (await allowed(url, { endpoint, job }))();
     const limit = overrides.maxTokens ?? maxTokens;
     const started = performance.now();
     const now = () => (performance.now() - started) / 1000;
@@ -247,11 +259,15 @@ async function ready(
     onWait = () => {},
     doubt = DOUBT,
     look: every = LOOK,
+    endpoint,
+    job = {},
   } = {},
 ) {
-  const { url, model, key, kind, mayLoad, nearby } = target;
-  // Trust for one use ends before any text goes out, and not when none does.
-  const useTrust = () => nearby && useUp(nearby, { id: nearby.network });
+  const { url, model, key, kind, mayLoad } = target;
+  // Asked here and not taken from the pick, because the target may be old or
+  // may never have come from a pick. Trust for one job ends before any text
+  // goes out, and not when none does.
+  const useTrust = await allowed(url, { endpoint, job });
   const name = key || model;
   const now = await runningAt(target, FIRST_LOOK);
   if (now.id) {

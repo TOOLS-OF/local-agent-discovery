@@ -1,5 +1,6 @@
 // Finds the model servers running on this machine, and trusted ones on the local
 // network, and picks a model for a job.
+const { baseOf, isHere } = require('./allowed.cjs');
 const { createChat } = require('./chat.cjs');
 const { identify, unlisted } = require('./identify.cjs');
 const { look, neighbours, networks } = require('./network.cjs');
@@ -111,10 +112,7 @@ async function findNearby() {
 
 // One server that the user named, wherever it is.
 async function findNamed(address, { model, timeout = PATIENT } = {}) {
-  const url = new URL(
-    /^https?:\/\//.test(address) ? address : `http://${address}`,
-  );
-  const base = `${url.origin}${url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '')}`;
+  const base = baseOf(address);
   const found = await identify(base, { timeout, tellLate: true });
   if (found?.late)
     throw new Error(
@@ -130,7 +128,7 @@ async function findNamed(address, { model, timeout = PATIENT } = {}) {
       ? { url: base, kind: 'unknown', locked: false, models: [unlisted(model)] }
       : found;
   if (!server) throw new Error(`No model server answered at ${base}`);
-  const local = /^(127\.|localhost$|\[::1\]$)/.test(url.hostname);
+  const local = isHere(new URL(base).hostname);
   return withHistory({ ...server, local });
 }
 
@@ -146,14 +144,6 @@ function targetOf(best, need) {
     loaded,
     // Whoever named the model or allowed loading may have it loaded.
     mayLoad: Boolean(need.load || need.named),
-    ...(server.network && {
-      nearby: {
-        network: server.network.id,
-        host: server.host,
-        port: server.port,
-        mac: server.mac,
-      },
-    }),
   };
   // Asking Ollama for another size than it has loaded makes it load again.
   if (!canResize(best) || (loaded && !need.load)) return { ...target, context };

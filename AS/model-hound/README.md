@@ -42,6 +42,10 @@ const { text, speed } = await createChat(target)([
 ]);
 ```
 
+When you give `choose` an `endpoint` on another computer, give `createChat` the
+same one: `createChat(target, { endpoint })`. Without it, that server has to be
+trusted.
+
 ## Use a model on another computer
 
 A laptop can use the models of a desktop on the same network.
@@ -73,6 +77,12 @@ no way for them to announce themselves, so it has to go and look.
 ### What trust means here
 
 It's tied to the network, the server machine's hardware address and the port.
+All three are looked up again before every message, so trust that ran out or was
+taken back ends a conversation too. Trust for one job lasts for one conversation.
+`forget` doesn't end a conversation that has used up its trust for one job already.
+Closing the program does.
+Only on a computer that answers such questions slowly can the hardware address be
+up to ten minutes old, as "Tried on" says.
 When the router gives the desktop a new address, trust holds. On another
 network, for another machine at the same address or on another port, it doesn't.
 

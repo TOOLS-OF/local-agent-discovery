@@ -53,6 +53,11 @@ async function neighbours(...expected) {
   return (noted = readNeighbours({ fresh: true }));
 }
 
+// For whoever has to know what's true now and not when this program started.
+const forgetNeighbours = () => {
+  noted = undefined;
+};
+
 async function readNeighbours(options) {
   const text =
     process.platform === 'linux'
@@ -139,6 +144,14 @@ async function networks() {
     });
 }
 
+const isOn = ({ range }, address) => {
+  const [start, bits] = range.split('/');
+  const size = 2 ** (32 - Number(bits));
+  return (
+    Math.floor(toNumber(address) / size) === Math.floor(toNumber(start) / size)
+  );
+};
+
 // Every other address nearby. In a network larger than 256 addresses, only
 // the 256 around this machine's own.
 function addressesOn({ address, range }) {
@@ -151,6 +164,7 @@ function addressesOn({ address, range }) {
   return all;
 }
 
+// Gives this machine's own address on the connection, or false.
 const answers = (host, port, timeout) =>
   new Promise((resolve) => {
     const socket = net.connect({ host, port });
@@ -159,7 +173,7 @@ const answers = (host, port, timeout) =>
       resolve(open);
     };
     socket.setTimeout(timeout, () => end(false));
-    socket.on('connect', () => end(true));
+    socket.on('connect', () => end(socket.localAddress));
     socket.on('error', () => end(false));
   });
 
@@ -193,6 +207,8 @@ async function look(network, { ports, timeout = 1500, atOnce = 256 } = {}) {
 module.exports = {
   addressesOn,
   answers,
+  forgetNeighbours,
+  isOn,
   isPrivate,
   look,
   neighbours,
