@@ -64,9 +64,13 @@ async function allowed(address, { endpoint, job = {} } = {}) {
       `${url.host} isn't trusted now, so nothing was sent. To trust it: model-hound trust ${url.hostname}:${port} --once | --for 8h | --always. Or name it with --endpoint`,
     );
   return () => {
-    if (!entry.once) return;
+    if (!entry.once || entry === job.trust) return;
     // Nothing left to use up: it was forgotten, or another job took it.
-    if (useUp(found.server, found.on).length) job.trust = entry;
+    if (!useUp(found.server, found.on).length)
+      throw new Error(
+        `${url.host}'s trust for one job was used up or taken back, so nothing was sent`,
+      );
+    job.trust = entry;
   };
 }
 

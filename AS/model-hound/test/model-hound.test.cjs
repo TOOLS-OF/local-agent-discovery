@@ -1104,7 +1104,7 @@ test(
       const job = {};
       const useTrust = await allowed(url, { job });
       forget(() => true);
-      useTrust();
+      assert.throws(useTrust, /used up or taken back, so nothing was sent/);
       await assert.rejects(allowed(url, { job }), /isn't trusted now/);
     }),
 );
@@ -1128,6 +1128,16 @@ test(
       }
       assert.equal(sent(), 1);
     }),
+);
+
+test('two jobs share no trust for one job', { skip }, (t) =>
+  away(t, async ({ target: { url }, place, seen }) => {
+    trust(place, seen.network, { once: true });
+    const first = await allowed(url, { job: {} });
+    const second = await allowed(url, { job: {} });
+    first();
+    assert.throws(second, /used up or taken back/);
+  }),
 );
 
 test('trust for one job holds for one conversation', { skip }, (t) =>
