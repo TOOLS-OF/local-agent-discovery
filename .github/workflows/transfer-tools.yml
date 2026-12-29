@@ -22,6 +22,19 @@ jobs:
         run: node --test AS/sesh-hound/test/folders.test.cjs
       - name: Programs start without a shell, and deliveries reach the right folder
         run: node --test AS/sesh-stork/test/no-shell.test.cjs AS/sesh-stork/test/session-delivery.test.cjs AS/sesh-falcon/test/preflight.test.js
+      - name: Find model servers and pick a model (stand-in servers)
+        run: npm --prefix AS/model-hound test
+      - name: Trust a model server on another machine (made-up network)
+        if: runner.os == 'Linux'
+        run: sudo "$(command -v node)" --test AS/model-hound/test/lan.test.cjs
+      - name: Install from the repository root as a stranger would
+        shell: bash
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          npm install --prefix "$RUNNER_TEMP/stranger" "$RUNNER_TEMP"/local-agent-discovery-*.tgz
+          for tool in model-hound sesh-hound sesh-stork; do
+            "$RUNNER_TEMP/stranger/node_modules/.bin/$tool" --help
+          done
       - name: Behavioral, schema and installed-package acceptance
         shell: pwsh
         run: ./scripts/validate-transfer-tools.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'sesh-validation')
