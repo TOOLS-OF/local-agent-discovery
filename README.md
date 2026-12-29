@@ -44,7 +44,12 @@ every port that something on this machine is listening on for a list of models.
 It looks on your network only after you allow that.
 [How it picks](AS/model-hound/README.md).
 
-The same install also provides `sesh-stork`. To remove all three, run
+`sesh-tern` brings the two together. It takes your last Codex session from this
+folder and starts Codex's own fork of it on an open model that you run. The
+session goes to that model's server.
+[What it does, and how well it works](AS/sesh-tern/README.md).
+
+The same install also provides `sesh-stork`. To remove all four, run
 `npm uninstall -g local-agent-discovery`.
 
 On Windows, start these in PowerShell when you're in a folder you don't trust.
@@ -67,6 +72,7 @@ they go online too.
 |---|---|---|
 | [sesh-hound](AS/sesh-hound/README.md) | Finds the sessions started from a folder | Command above |
 | [model-hound](AS/model-hound/README.md) | Finds running model servers and picks a model for the job | Command above |
+| [sesh-tern](AS/sesh-tern/README.md) | Carries a Codex session on, on an open model that you run | Command above |
 | [sesh-stork](AS/sesh-stork/README.md) | Puts a session file where Claude Code looks for it, then starts it there as a check, unless you add `--no-verify` | Command above |
 | [sesh-falcon](AS/sesh-falcon/README.md) | Launches a session with every setting stated | From a clone |
 | [sesh-bee](AS/sesh-bee/README.md) | Turns a Claude Code session into readable Markdown | From a clone |
