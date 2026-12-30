@@ -1,9 +1,14 @@
 # Session archive and restore: design round
 
-Status: **draft for review, version 0.4 (2026-12-30).** This is a design, not an
+Status: **draft for review, version 0.5 (2026-12-30).** This is a design, not an
 implementation. Nothing in this document adds code, changes a discovery command, or
 authorizes any agent to copy, move or restore a session on any machine. Building starts
 only after reviewers settle the open questions at the end.
+
+Changes in 0.5, from the recheck of 0.4: secret removal covers every file that can hold a
+pasted secret (the prompt history, sidecars, file history, plans, memory), and exclusions can
+name files as well as sessions; `MACHINE.json` joins the list of files that can be replaced;
+a risky write waits when the unsaved file is in the folder it is about to change.
 
 Changes in 0.4, from three reviews: what really triggers Claude Code's cleanup, tested on
 version 2.1.358 (section 11); a project's own low setting can delete other projects'
@@ -144,7 +149,7 @@ rule 5).
   snapshots/<yyyy>/<snapshot-id>.json  # what one run copied: entries with store, relative path, hash, size, mtime, kind
   index/sessions.jsonl         # derived search index; can be rebuilt from snapshots and blobs at any time
   quarantine/                  # damaged blobs moved aside, never deleted (rule 3)
-  exclusions.json              # sessions kept out of new snapshots while a secret is removed (section 6)
+  exclusions.json              # sessions and files kept out of new snapshots while a secret is removed (section 6)
   journal.jsonl                # append-only log of every operation and its verification
 ```
 
@@ -250,9 +255,11 @@ These rules are part of the standard. A tool that breaks one is not conforming.
    temporary files under `tmp/`, removed after their content is placed or abandoned; the
    derived index under `index/`, which a rebuild writes to a temporary file and then swaps in;
    the `LOCK` file, removed at the end of the run that made it; a damaged blob, moved into
-   `quarantine/` and never deleted; and `exclusions.json`, which the secret-removal procedure
-   edits. Every other file in the archive, once written, is never replaced or deleted by a
-   tool.
+   `quarantine/` and never deleted; `exclusions.json`, which the secret-removal procedure
+   edits; and `MACHINE.json`, replaced only when the operator confirms a new machine id after
+   a clone (section 8), with the old content kept in the journal. The journal itself is only
+   ever appended to. Every other file in the archive, once written, is never replaced or
+   deleted by a tool.
 4. **Dry run by default.** Every command that would write prints its plan first: source
    stores, file count, total bytes, destination root, and new blobs. It writes only with an
    explicit `--apply`.
@@ -285,7 +292,9 @@ These rules are part of the standard. A tool that breaks one is not conforming.
    skills, changing settings, moving a birth folder), it calls the archiver's
    `snapshot --before "<reason>"` entry point and records the returned snapshot id in its own
    journal. If the snapshot ends with the "failed" exit code (rule 13), the risky write does
-   not proceed. A snapshot that is complete with files left out does not stop it. The owner of this step is the tool doing the risky write; the office procedure
+   not proceed. A snapshot that is complete with files left out does not stop it, with one
+   exception: when a file that was not saved lies inside the folder the risky write is about
+   to change, the write waits until that file is saved or a person accepts the risk. The owner of this step is the tool doing the risky write; the office procedure
    for user-folder writes adds it as a required step beside its existing backup step, and
    `fleet-preflight` reports tools known to write in harness homes without it.
 10. **Tests never touch a real home.** Conformance tests use synthetic fixture stores and
@@ -308,20 +317,23 @@ act by the machine's owner, or an agent they name for that one removal, followin
 procedure. A second agent checks the list of files before anything is deleted, because it
 cannot be undone.
 
-1. **Start with the live chat.** The live session still holds the secret, so the next run
-   would save it again under a new hash. Add the session (harness, store id, session id) to
-   `exclusions.json` first; runs then skip it and report that they did. The owner decides how
-   the live copy is dealt with through the harness's own means; this standard never edits a
-   live tape.
-2. **Find every version.** A chat that grew for a month holds the secret in every saved
-   version since it appeared. Use the index to list every blob of that session across all
-   snapshots and replicas, not one blob.
+1. **Start with the live copies.** A pasted secret sits in more than the chat's own tape: the
+   prompt history (`history.jsonl`, which holds what was typed in every session), the
+   session's sidecar folder, `file-history/`, `plans/` and `memory/` can hold it too, and the
+   next run would save each again under a new hash. Add the session (harness, store id,
+   session id) and every live file found to hold the secret to `exclusions.json` first; runs
+   then skip them and report that they did. The owner decides how each live copy is dealt
+   with through the harness's own means; this standard never edits a live file.
+2. **Find every version.** A file that grew for a month holds the secret in every saved
+   version since it appeared. Use the index and the snapshots to list every blob of that
+   session and of each excluded file, across all snapshots and replicas, not one blob. A
+   search of the archive's blobs for the secret itself confirms nothing was missed.
 3. **Check and delete.** The second agent checks that list; then the blobs are deleted by hand
    in the archive and every replica.
 4. **Record.** Append a `removed` entry to the journal naming the session, the blob hashes,
    the reason, who removed and who checked; rebuild the index. Readers treat a blob listed as
    removed as intentionally absent, not as corruption.
-5. **Release.** Once the live copy is dealt with, remove the session from `exclusions.json`.
+5. **Release.** Once each live copy is dealt with, remove its entry from `exclusions.json`.
 
 A later version may add a reviewed `forget` command that does exactly these steps; it is out
 of scope for version 1.
