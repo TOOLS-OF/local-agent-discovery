@@ -1,9 +1,12 @@
 # Session archive and restore: design round
 
-Status: **draft for review, version 0.5 (2026-12-30).** This is a design, not an
+Status: **draft for review, version 0.6 (2026-12-31).** This is a design, not an
 implementation. Nothing in this document adds code, changes a discovery command, or
 authorizes any agent to copy, move or restore a session on any machine. Building starts
 only after reviewers settle the open questions at the end.
+
+Changes in 0.6: the search for a leaked secret must never put the secret into a command, a
+chat or any output (section 6, removing a leaked secret).
 
 Changes in 0.5, from the recheck of 0.4: secret removal covers every file that can hold a
 pasted secret (the prompt history, sidecars, file history, plans, memory), and exclusions can
@@ -321,13 +324,20 @@ cannot be undone.
    prompt history (`history.jsonl`, which holds what was typed in every session), the
    session's sidecar folder, `file-history/`, `plans/` and `memory/` can hold it too, and the
    next run would save each again under a new hash. Add the session (harness, store id,
-   session id) and every live file found to hold the secret to `exclusions.json` first; runs
+   session id) and every live file found to hold the secret (by the guarded search below) to
+   `exclusions.json` first; runs
    then skip them and report that they did. The owner decides how each live copy is dealt
    with through the harness's own means; this standard never edits a live file.
 2. **Find every version.** A file that grew for a month holds the secret in every saved
    version since it appeared. Use the index and the snapshots to list every blob of that
    session and of each excluded file, across all snapshots and replicas, not one blob. A
    search of the archive's blobs for the secret itself confirms nothing was missed.
+
+   **Guarded search.** The search reads the secret inside its own process from where it is
+   stored. The secret is never a command argument, never typed into a chat and never printed.
+   The output is file names and hashes only. Where no such search is available, skip it and
+   remove by session and file instead. A search run the plain way would put the secret into
+   the searching agent's own chat, and the next snapshot would archive it again.
 3. **Check and delete.** The second agent checks that list; then the blobs are deleted by hand
    in the archive and every replica.
 4. **Record.** Append a `removed` entry to the journal naming the session, the blob hashes,
