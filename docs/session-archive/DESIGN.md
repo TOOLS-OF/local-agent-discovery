@@ -1,9 +1,12 @@
 # Session archive and restore: design round
 
-Status: **draft for review, version 0.6 (2026-12-31).** This is a design, not an
+Status: **draft for review, version 0.7 (2027-01-01).** This is a design, not an
 implementation. Nothing in this document adds code, changes a discovery command, or
 authorizes any agent to copy, move or restore a session on any machine. Building starts
 only after reviewers settle the open questions at the end.
+
+Changes in 0.7, from the owner: each part goes to the organization whose name promises it,
+under one subject name (section 10); the standard becomes its own protocol repository.
 
 Changes in 0.6: the search for a leaked secret must never put the secret into a command, a
 chat or any output (section 6, removing a leaked secret).
@@ -464,33 +467,39 @@ live harness home is an informed write under office procedure; the read-only len
 
 ## 10. Where the standard and the tools live
 
-Options:
+Fleet organizations are named `{RELATION}-OF/{SUBJECT}`: the organization says what kind of
+thing a repository holds, the repository names its subject, and the singular or plural form
+of the relation says whether it holds one thing or many. So each part goes where its name
+promises it, under one subject noun, `session-archive`, used the same way everywhere. A
+repository that holds something its name does not promise is used unsemantically, whatever
+is convenient today.
 
-| Option | Shape | Strengths | Costs |
+| Part | Home | Why the name fits | Audience |
 |---|---|---|---|
-| A | Standard and archive/restore tools both in this repository | Reuses the closet registry, identity rules, adapters, fixtures, packaging, review and promotion policy already here; one place to change discovery and archive together | One repository grows; non-JavaScript implementers depend on a JS repository for the spec |
-| B | Archive/restore tools in a new repository; this repository publishes the standard | Separate release cadence | Two copies of the closet registry and identity logic, kept in step by hand; the duplication this fleet is trying to remove |
-| C | A standard-only repository; discovery and archive tools in separate repositories that both cite it | Cleanest separation | Three repositories and three review queues before any of it is useful |
+| The one versioned standard: layout, schemas, identity, safety contract | `PROTOCOL-OF/session-archive` | one protocol, so the singular relation | public, any agent |
+| Archiver, import, verify and restore commands | `TOOLS-OF/session-archive` | many tools for one subject | public, any agent |
+| Reading archive closets in discovery | `TOOLS-OF/local-agent-discovery` (this repository) | finding archived sessions is discovery; archiving is not | public, any agent |
+| How an agent snapshots, searches and restores | `SKILL-OF/session-archive` | one skill | public, any agent |
+| The fixed safety rules (section 6) | `RULES-OF/session-archive` | many rules | public, any agent |
+| The abstract state machine of an archived session (live, snapshotted, verified, quarantined, excluded, removed, restored) | `STATES-OF/session-archive` | the states of one subject; abstract, not instances | public, any agent |
+| How sessions are lost (retention cleanup, a project's low setting, a wipe, an overwrite), as an abstract catalog | `DEATHS-OF/agent-session` | a different subject: the session, not the archive | public, any agent |
+| The scheduled snapshot, as scheduler templates | `ROUTINES-OF/session-archive` | a recurring routine | public, any agent |
+| The archivist specialty: an agent definition and knowledge zone that uses the tools | `Agents-Of/session-archive` | agents whose specialty is this subject | public, any agent |
+| The fleet's chosen values at the configuration points (cadence, replica rule, who may remove a secret) | a private policy repository | one policy for the fleet | private, the fleet |
+| Each machine's stores, replica disks, schedule and run receipts, with no chat text | a private machine repository per machine | one machine's record | private, the fleet |
+| Curated memories an agent chooses to keep from its own archive, scrubbed | a private memories repository per agent | one agent's memories, not raw archives | private, the fleet |
+| The archives themselves | no repository: the machine and its replica disks | chats hold pasted secrets (rule 11) | the machine's owner only |
 
-**Recommendation: A, with the standard published as its own versioned artifact inside this
-repository.** The first review agreed and knew of no other plan for shared standards. The normative parts (layout, manifest and index schemas, adapter rules, safety
-contract, identity rules) move into `docs/session-archive/SPEC.md` and
-`docs/session-archive/archive.schema.json` once settled, released under their own tags
-(`session-archive-spec-v1.0.0`). Tools declare which spec version they read and write, and
-`ARCHIVE.json` records the version that wrote it, so a reader can refuse a newer major
-version instead of misreading it. The archiver becomes a new animal under `AS/` (working
-name `sesh-squirrel`); restore composes the existing `sesh-stork`, `sesh-beaver` and
-`sesh-bee`.
+This design document lives in this repository only for review. Once settled, the normative
+parts move to the protocol repository and are released under their own tags
+(`session-archive-protocol-v1.0.0`). Tools declare which protocol version they read and
+write, and `ARCHIVE.json` records the version that wrote it, so a reader can refuse a newer
+major version instead of misreading it. The archiver keeps the working name `sesh-squirrel`;
+restore composes `sesh-stork`, `sesh-beaver` and `sesh-bee`. An existing parser for Copilot's
+session files elsewhere in the fleet is a candidate to move into the tools repository.
 
-Splitting into option B or C becomes the right move if a second implementation in another
-language appears, or if the archive tools need a release cadence that discovery cannot
-follow. The versioned spec makes that split mechanical when it comes.
-
-The policy layer lives elsewhere, citing this spec: who may run the archiver, on which
-machines, at what cadence, and the approval for reading a user home go into a procedure in
-Agents-Of/office-procedures beside the user-folder write rule. Machine-specific values stay
-in each office's private configuration. The usage procedure for agents goes into the
-SKILL-OF discovery skill.
+Earlier drafts recommended keeping everything in this repository. That would make "tools of
+local agent discovery" hold things that are not discovery, so it is withdrawn.
 
 ## 11. Retention and cadence
 
@@ -577,7 +586,7 @@ version is not something to rely on either.
 
 Building happens in a later round. When it does, the work is accepted in this order:
 
-1. Spec and schema merged and tagged.
+1. Protocol and schema merged and tagged in the protocol repository.
 2. Archiver passes synthetic fixture tests on Linux and Windows: dry run writes nothing;
    refuses every bad root in rule 2 (including an empty variable and the user home itself);
    second run writes no duplicate blobs; a grown tape is recognized as `ahead` by byte-prefix
