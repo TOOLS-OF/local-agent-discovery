@@ -1,9 +1,13 @@
 # Session archive and restore: design round
 
-Status: **draft for review, version 0.7 (2027-01-01).** This is a design, not an
+Status: **draft for review, version 0.8 (2027-01-01).** This is a design, not an
 implementation. Nothing in this document adds code, changes a discovery command, or
 authorizes any agent to copy, move or restore a session on any machine. Building starts
 only after reviewers settle the open questions at the end.
+
+Changes in 0.8, from the owner: subjects name the activity and keep the `local-agent`
+qualifier (`local-agent-session-archiving`, `local-agent-session-restoration`); structure
+relations take object nouns (section 10).
 
 Changes in 0.7, from the owner: each part goes to the organization whose name promises it,
 under one subject name (section 10); the standard becomes its own protocol repository.
@@ -467,32 +471,46 @@ live harness home is an informed write under office procedure; the read-only len
 
 ## 10. Where the standard and the tools live
 
-Fleet organizations are named `{RELATION}-OF/{SUBJECT}`: the organization says what kind of
-thing a repository holds, the repository names its subject, and the singular or plural form
-of the relation says whether it holds one thing or many. So each part goes where its name
-promises it, under one subject noun, `session-archive`, used the same way everywhere. A
-repository that holds something its name does not promise is used unsemantically, whatever
-is convenient today.
+Fleet organizations are named `{RELATION}-OF/{SUBJECT}`: the organization is the relation and
+says what kind of thing a repository holds and what it is for; the repository names its
+subject; the singular or plural form of the relation says whether it holds one thing or many.
+Capability relations (protocol, tools, skill, rules, policy, routines, agents) take the
+activity as their subject; structure relations (states, deaths, machine, memories) take the
+object noun whose structure they describe. Parts of one capability use one subject spelling
+in every organization, so swapping the relation finds the other parts.
 
-| Part | Home | Why the name fits | Audience |
-|---|---|---|---|
-| The one versioned standard: layout, schemas, identity, safety contract | `PROTOCOL-OF/session-archive` | one protocol, so the singular relation | public, any agent |
-| Archiver, import, verify and restore commands | `TOOLS-OF/session-archive` | many tools for one subject | public, any agent |
-| Reading archive closets in discovery | `TOOLS-OF/local-agent-discovery` (this repository) | finding archived sessions is discovery; archiving is not | public, any agent |
-| How an agent snapshots, searches and restores | `SKILL-OF/session-archive` | one skill | public, any agent |
-| The fixed safety rules (section 6) | `RULES-OF/session-archive` | many rules | public, any agent |
-| The abstract state machine of an archived session (live, snapshotted, verified, quarantined, excluded, removed, restored) | `STATES-OF/session-archive` | the states of one subject; abstract, not instances | public, any agent |
-| How sessions are lost (retention cleanup, a project's low setting, a wipe, an overwrite), as an abstract catalog | `DEATHS-OF/agent-session` | a different subject: the session, not the archive | public, any agent |
-| The scheduled snapshot, as scheduler templates | `ROUTINES-OF/session-archive` | a recurring routine | public, any agent |
-| The archivist specialty: an agent definition and knowledge zone that uses the tools | `Agents-Of/session-archive` | agents whose specialty is this subject | public, any agent |
-| The fleet's chosen values at the configuration points (cadence, replica rule, who may remove a secret) | a private policy repository | one policy for the fleet | private, the fleet |
-| Each machine's stores, replica disks, schedule and run receipts, with no chat text | a private machine repository per machine | one machine's record | private, the fleet |
-| Curated memories an agent chooses to keep from its own archive, scrubbed | a private memories repository per agent | one agent's memories, not raw archives | private, the fleet |
-| The archives themselves | no repository: the machine and its replica disks | chats hold pasted secrets (rule 11) | the machine's owner only |
+This design covers two capabilities and one existing one:
+
+- **`local-agent-session-archiving`**: making, checking and keeping copies. It names the
+  activity, not the archive it produces, and keeps the `local-agent` qualifier of its sibling.
+- **`local-agent-session-restoration`**: turning a copy back into a readable or resumable
+  session. It is the inverse activity, with its own tools and rules.
+- **`local-agent-discovery`** (this repository): finding sessions, which now includes finding
+  archived ones. Finding is discovery; archiving and restoring are not.
+
+| Part | Home | Audience |
+|---|---|---|
+| The one versioned archiving standard: layout, schemas, identity, safety contract | `PROTOCOL-OF/local-agent-session-archiving` | public, any agent |
+| Archiver, import and verify commands | `TOOLS-OF/local-agent-session-archiving` | public, any agent |
+| Restore planning and the read-only lens | `TOOLS-OF/local-agent-session-restoration` | public, any agent |
+| Reading archive closets in discovery | `TOOLS-OF/local-agent-discovery` | public, any agent |
+| How an agent archives, and how it restores | `SKILL-OF/local-agent-session-archiving`, `SKILL-OF/local-agent-session-restoration` | public, any agent |
+| The fixed safety rules (section 6) | `RULES-OF/local-agent-session-archiving`, and restoration's refuse-to-overwrite rules in `RULES-OF/local-agent-session-restoration` | public, any agent |
+| The scheduled snapshot, as scheduler templates | `ROUTINES-OF/local-agent-session-archiving` | public, any agent |
+| Agents whose specialty is archiving or restoring | `Agents-Of/local-agent-session-archiving`, `Agents-Of/local-agent-session-restoration` | public, any agent |
+| The abstract lifecycle of an archived copy (live, snapshotted, verified, quarantined, excluded, removed, restored) | `STATES-OF/local-agent-session-archive-lifecycle` | public, any agent |
+| How sessions are lost (retention cleanup, a project's low setting, a wipe, an overwrite), as an abstract catalog | `DEATHS-OF/local-agent-session` | public, any agent |
+| The fleet's chosen values at the configuration points | the fleet's private policy repository for this capability | private, the fleet |
+| Each machine's stores, replica disks, schedule and run receipts, with no chat text | a private machine repository per machine | private, the fleet |
+| Curated memories an agent keeps from its own archive, scrubbed | a private memories repository per agent | private, the fleet |
+| The archives themselves | no repository: the machine and its replica disks | the machine's owner only |
+
+The working folder name of this document, `session-archive`, is kept only until the document
+moves to the protocol repository.
 
 This design document lives in this repository only for review. Once settled, the normative
 parts move to the protocol repository and are released under their own tags
-(`session-archive-protocol-v1.0.0`). Tools declare which protocol version they read and
+(`local-agent-session-archiving-protocol-v1.0.0`). Tools declare which protocol version they read and
 write, and `ARCHIVE.json` records the version that wrote it, so a reader can refuse a newer
 major version instead of misreading it. The archiver keeps the working name `sesh-squirrel`;
 restore composes `sesh-stork`, `sesh-beaver` and `sesh-bee`. An existing parser for Copilot's
