@@ -159,6 +159,7 @@ rule 5).
   snapshots/<yyyy>/<snapshot-id>.json  # what one run copied: entries with store, relative path, hash, size, mtime, kind
   index/sessions.jsonl         # derived search index; can be rebuilt from snapshots and blobs at any time
   quarantine/                  # damaged blobs moved aside, never deleted (rule 3)
+  tmp/                         # temporary copies while a run writes, removed once placed or abandoned (rule 3)
   exclusions.json              # sessions and files kept out of new snapshots while a secret is removed (section 6)
   journal.jsonl                # append-only log of every operation and its verification
 ```
@@ -304,7 +305,8 @@ These rules are part of the standard. A tool that breaks one is not conforming.
    journal. If the snapshot ends with the "failed" exit code (rule 13), the risky write does
    not proceed. A snapshot that is complete with files left out does not stop it, with one
    exception: when a file that was not saved lies inside the folder the risky write is about
-   to change, the write waits until that file is saved or a person accepts the risk. The owner of this step is the tool doing the risky write; the office procedure
+   to change, the write waits until that file is saved or a person accepts the risk. The
+   owner of this step is the tool doing the risky write; the office procedure
    for user-folder writes adds it as a required step beside its existing backup step, and
    `fleet-preflight` reports tools known to write in harness homes without it.
 10. **Tests never touch a real home.** Conformance tests use synthetic fixture stores and
@@ -314,7 +316,8 @@ These rules are part of the standard. A tool that breaks one is not conforming.
     The archive root and its files are created readable only by their owner (mode `0700`/`0600`
     on POSIX, an owner-only ACL on Windows), and the archiver refuses to write if the root is
     readable by others. On Windows, SYSTEM and the Administrators group do not count as
-    others, because they can read every ordinary profile folder. Archives are never committed, uploaded or attached anywhere.
+    others, because they can read every ordinary profile folder. Archives are never
+    committed, uploaded or attached anywhere.
 12. **Say what the archive holds.** Every run prints the archive's total size and the newest
     verified replica, and warns while no replica on another disk has verified.
 13. **Separate exit codes.** `0`: complete. `3`: complete, with files left out (denied
@@ -505,6 +508,10 @@ This design covers two capabilities and one existing one:
 | Curated memories an agent keeps from its own archive, scrubbed | a private memories repository per agent | private, the fleet |
 | The archives themselves | no repository: the machine and its replica disks | the machine's owner only |
 
+The table names the right home for each part; it does not create any repository. Each one is
+created when it has something to hold, by the agent that builds that part, and none of them
+exists yet.
+
 The working folder name of this document, `session-archive`, is kept only until the document
 moves to the protocol repository.
 
@@ -628,7 +635,8 @@ Building happens in a later round. When it does, the work is accepted in this or
 
 ## 14. Open questions for reviewers
 
-Answered in review and folded in: home (option A); delta storage (no, print size and measure
+Answered in review and folded in: home (superseded by the owner's 0.7 direction, now
+section 10); delta storage (no, print size and measure
 first); config class (on for skills, agents, commands and instruction files, off for
 settings); store id (random machine id, label for display only); default search (people see
 both, `--json` stays live); replica verification (read back once, then scheduled re-verify
