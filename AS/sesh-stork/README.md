@@ -22,11 +22,15 @@ npm install -g .          # from inside this folder
 ## Use
 
 ```bash
-sesh-stork --session <finished-session-file> \
-           --cwd <destination-folder> \
-           --session-id <id>
+sesh-stork <finished-session-file>
+           [--cwd <destination-folder>] [--session-id <id>]
            [--to-harness claude-code] [--no-verify] [--json]
 ```
+
+The file says its own id, folder and harness, so none of them has to be typed.
+When its folder isn't on this machine, the current folder is used. What was used
+is printed. The check starts `claude` in the folder, so it runs there only when
+that's the current folder or you name it with `--cwd`.
 
 `--session` is delivered as-is — sesh-stork doesn't inspect or care how many
 compaction chambers it contains, from a completely fresh zero-history session
@@ -52,7 +56,9 @@ concept, one concrete class per target harness.
 - **`deliver(sessionFile, cwd, sessionId)`** — creates that directory if
   needed, copies the session file in as `<sessionId>.jsonl`. Refuses to run
   if source and destination resolve to the same file (a no-op copy-onto-self
-  is a footgun, not a delivery).
+  is a footgun, not a delivery). Never replaces a session that is already
+  there: if the file exists with other content, it stops, names both files and
+  changes nothing. The same bytes count as delivered.
 - **`verifyBoot(sessionId, cwd)`** — actually launches
   `claude --resume <id> -p "..."` with a unique probe token and checks the
   probe comes back, from the real target `cwd`. Existence of the file on

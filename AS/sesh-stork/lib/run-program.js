@@ -16,11 +16,20 @@ function checkSessionId(id) {
   return id;
 }
 
+const isModel = (model) => typeof model === 'string' && MODEL.test(model);
+
 function checkModel(model) {
-  if (typeof model !== 'string' || !MODEL.test(model)) {
+  if (!isModel(model)) {
     throw new Error(`Not a model name: ${JSON.stringify(model)}`);
   }
   return model;
+}
+
+// The value typed after an option. An empty one is mostly a script's unset
+// variable, so it's never taken for "not given".
+function valueOf(option, value) {
+  if (!value) throw new Error(`${option} needs a value`);
+  return value;
 }
 
 // npm installs a command on Windows as a .cmd file, and only a shell can run
@@ -60,4 +69,4 @@ function runProgram(name, args, options = {}) {
   return spawnSync(file, [...first, ...args], { ...options, shell: false });
 }
 
-module.exports = { checkSessionId, checkModel, programBehind, findProgram, runProgram };
+module.exports = { checkSessionId, isModel, checkModel, valueOf, programBehind, findProgram, runProgram };
